@@ -14,6 +14,7 @@ export interface PersonalInformation {
   email: string;
   idCardOrPassport: string;
   lineId: string;
+  currentWorkplace?: string;
   permanentAddress: string;
   permanentLandLine: string;
   presentAddress: string;

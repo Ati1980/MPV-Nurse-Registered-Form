@@ -135,17 +135,16 @@ async function startServer(): Promise<void> {
 
   app.post('/api/applications', (req, res) => {
     const payload = req.body as Partial<ApplicationFormData>;
-    if (!payload || !payload.personalInfo || !payload.emergencyContact) {
+    if (!payload || !payload.personalInfo) {
       res.status(400).json({ error: 'ข้อมูลใบสมัครไม่ครบถ้วน กรุณาตรวจสอบอีกครั้ง' });
       return;
     }
 
     if (
       !payload.personalInfo.fullNameTh?.trim() ||
-      !payload.personalInfo.mobileNumber?.trim() ||
-      !payload.personalInfo.email?.trim()
+      !payload.personalInfo.mobileNumber?.trim()
     ) {
-      res.status(400).json({ error: 'กรุณากรอกชื่อ-นามสกุล เบอร์มือถือ และอีเมลให้ครบถ้วน' });
+      res.status(400).json({ error: 'กรุณากรอกชื่อ-นามสกุล และเบอร์มือถือให้ครบถ้วน' });
       return;
     }
 
@@ -176,7 +175,13 @@ async function startServer(): Promise<void> {
         expectedSalary: '',
         clinicalSkillsNote: '',
       },
-      emergencyContact: payload.emergencyContact,
+      emergencyContact: payload.emergencyContact ?? {
+        fullName: '',
+        relationship: '',
+        address: '',
+        mobilePhone: '',
+        landLine: '',
+      },
       documents: storedDocuments,
       pdpaAccepted: Boolean(payload.pdpaAccepted),
       truthfulnessAccepted: Boolean(payload.truthfulnessAccepted),

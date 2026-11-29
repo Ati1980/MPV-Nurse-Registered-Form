@@ -16,7 +16,6 @@ const TITLE_OPTIONS: TitlePrefix[] = ['นาย (Mr.)', 'นาง (Mrs.)', '�
 
 const THAI_ONLY_FIELDS = new Set<keyof PersonalInformation>([
   'fullNameTh',
-  'placeOfBirth',
   'nationality',
 ]);
 
@@ -146,9 +145,9 @@ export function StepPersonalInfo({
         {renderError('personalInfo.title')}
       </div>
 
-      {/* Thai Name */}
+      {/* Thai Name & Nickname */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-12">
-        <div className="sm:col-span-12">
+        <div className="sm:col-span-8">
           <label htmlFor="fullNameTh" className="block text-sm font-semibold text-teal-950">
             ชื่อ - นามสกุลภาษาไทย <span className="text-rose-600">*</span>
           </label>
@@ -164,11 +163,26 @@ export function StepPersonalInfo({
           {renderFieldHint('fullNameTh')}
           {renderError('personalInfo.fullNameTh')}
         </div>
+
+        <div className="sm:col-span-4">
+          <label htmlFor="nicknameTh" className="block text-sm font-semibold text-teal-950">
+            ชื่อเล่น (Nickname) <span className="text-rose-600">*</span>
+          </label>
+          <input
+            id="nicknameTh"
+            type="text"
+            value={personalInfo.nicknameTh}
+            onChange={(e) => updateField('nicknameTh', e.target.value)}
+            placeholder="เช่น แนน"
+            className="glass-input mt-1.5 w-full min-h-[44px] rounded-xl px-3.5 py-2.5 text-sm text-teal-950 placeholder:text-teal-900/40"
+          />
+          {renderError('personalInfo.nicknameTh')}
+        </div>
       </div>
 
-      {/* DOB, Age, Place of Birth, Nationality */}
+      {/* DOB, Age, Nationality */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-12">
-        <div className="sm:col-span-4">
+        <div className="sm:col-span-5">
           <label htmlFor="dateOfBirth" className="block text-sm font-semibold text-teal-950">
             วัน/เดือน/ปีเกิด (Date of Birth) <span className="text-rose-600">*</span>
           </label>
@@ -182,7 +196,7 @@ export function StepPersonalInfo({
           {renderError('personalInfo.dateOfBirth')}
         </div>
 
-        <div className="sm:col-span-2">
+        <div className="sm:col-span-3">
           <label htmlFor="age" className="block text-sm font-semibold text-teal-950">
             อายุ (Age) <span className="text-rose-600">*</span>
           </label>
@@ -201,24 +215,7 @@ export function StepPersonalInfo({
           {renderError('personalInfo.age')}
         </div>
 
-        <div className="sm:col-span-3">
-          <label htmlFor="placeOfBirth" className="block text-sm font-semibold text-teal-950">
-            ภูมิลำเนา (Place of Birth) <span className="text-rose-600">*</span>
-          </label>
-          <input
-            id="placeOfBirth"
-            type="text"
-            lang="th"
-            value={personalInfo.placeOfBirth}
-            onChange={(e) => updateField('placeOfBirth', e.target.value)}
-            placeholder="เช่น ขอนแก่น"
-            className="glass-input mt-1.5 w-full min-h-[44px] rounded-xl px-3.5 py-2.5 text-sm text-teal-950 placeholder:text-teal-900/40"
-          />
-          {renderFieldHint('placeOfBirth')}
-          {renderError('personalInfo.placeOfBirth')}
-        </div>
-
-        <div className="sm:col-span-3">
+        <div className="sm:col-span-4">
           <label htmlFor="nationality" className="block text-sm font-semibold text-teal-950">
             สัญชาติ (Nationality) <span className="text-rose-600">*</span>
           </label>
@@ -236,7 +233,7 @@ export function StepPersonalInfo({
         </div>
       </div>
 
-      {/* Mobile, Email, ID Card, Line ID */}
+      {/* Mobile, Line ID, ID Card, Current Workplace */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <div>
           <label htmlFor="mobileNumber" className="block text-sm font-semibold text-teal-950">
@@ -257,18 +254,18 @@ export function StepPersonalInfo({
         </div>
 
         <div>
-          <label htmlFor="email" className="block text-sm font-semibold text-teal-950">
-            อีเมล์ (E-Mail) <span className="text-rose-600">*</span>
+          <label htmlFor="lineId" className="block text-sm font-semibold text-teal-950">
+            ไลน์ ID (Line ID) <span className="text-xs font-normal text-teal-900/65">(Optional)</span>
           </label>
           <input
-            id="email"
-            type="email"
-            value={personalInfo.email}
-            onChange={(e) => updateField('email', e.target.value)}
-            placeholder="name@example.com"
+            id="lineId"
+            type="text"
+            value={personalInfo.lineId}
+            onChange={(e) => updateField('lineId', e.target.value)}
+            placeholder="เช่น nurse_nan หรือเบอร์โทรที่ผูก Line"
             className="glass-input mt-1.5 w-full min-h-[44px] rounded-xl px-3.5 py-2.5 text-sm text-teal-950 placeholder:text-teal-900/40"
           />
-          {renderError('personalInfo.email')}
+          {renderError('personalInfo.lineId')}
         </div>
 
         <div>
@@ -287,6 +284,21 @@ export function StepPersonalInfo({
           />
           {renderFieldHint('idCardOrPassport')}
           {renderError('personalInfo.idCardOrPassport')}
+        </div>
+
+        <div>
+          <label htmlFor="currentWorkplace" className="block text-sm font-semibold text-teal-950">
+            สถานที่ทำงานปัจจุบัน (Current Workplace) <span className="text-rose-600">*</span>
+          </label>
+          <input
+            id="currentWorkplace"
+            type="text"
+            value={personalInfo.currentWorkplace || ''}
+            onChange={(e) => updateField('currentWorkplace', e.target.value)}
+            placeholder="เช่น โรงพยาบาลหนองเรือ / คลินิก... (หากไม่ได้ทำงานระบุ -)"
+            className="glass-input mt-1.5 w-full min-h-[44px] rounded-xl px-3.5 py-2.5 text-sm text-teal-950 placeholder:text-teal-900/40"
+          />
+          {renderError('personalInfo.currentWorkplace')}
         </div>
       </div>
 

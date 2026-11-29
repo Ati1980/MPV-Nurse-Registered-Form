@@ -12,8 +12,7 @@ export function PrintableApplicationSheet({
   applicationId,
   submittedAt,
 }: PrintableApplicationSheetProps) {
-  const { personalInfo, workExperiences, educationBackground, nursingQualification, emergencyContact } =
-    data;
+  const { personalInfo, workExperiences, educationBackground, nursingQualification } = data;
 
   const photoDoc = data.documents.find((d) => d.slotKey === 'photo');
   const photoSrc = photoDoc?.dataUrl || photoDoc?.fileUrl;
@@ -32,12 +31,6 @@ export function PrintableApplicationSheet({
       nursingQualification.availableStartDate.trim() ||
       nursingQualification.expectedSalary.trim() ||
       nursingQualification.clinicalSkillsNote.trim()
-  );
-  const hasEmergencyDetails = Boolean(
-    emergencyContact.fullName.trim() ||
-      emergencyContact.relationship.trim() ||
-      emergencyContact.address.trim() ||
-      emergencyContact.mobilePhone.trim()
   );
   const isLegacyFull = hasWorkSection || hasEduDetails || hasNursingDetails;
 
@@ -122,20 +115,20 @@ export function PrintableApplicationSheet({
             <span className="tabular-nums">{personalInfo.age || '-'} ปี</span>
           </div>
           <div>
-            <span className="font-semibold text-slate-600">ภูมิลำเนา / สัญชาติ:</span>{' '}
-            <span>
-              {personalInfo.placeOfBirth || '-'} / {personalInfo.nationality || '-'}
-            </span>
+            <span className="font-semibold text-slate-600">สัญชาติ (Nationality):</span>{' '}
+            <span>{personalInfo.nationality || '-'}</span>
           </div>
           <div>
             <span className="font-semibold text-slate-600">เบอร์มือถือ (Mobile):</span>{' '}
             <span className="font-mono tabular-nums">{personalInfo.mobileNumber || '-'}</span>
           </div>
           <div>
-            <span className="font-semibold text-slate-600">อีเมล / Line ID:</span>{' '}
-            <span>
-              {personalInfo.email || '-'} {personalInfo.lineId ? `· Line: ${personalInfo.lineId}` : ''}
-            </span>
+            <span className="font-semibold text-slate-600">ไลน์ ID (Line ID):</span>{' '}
+            <span>{personalInfo.lineId || '-'}</span>
+          </div>
+          <div className="sm:col-span-2">
+            <span className="font-semibold text-slate-600">สถานที่ทำงานปัจจุบัน (Current Workplace):</span>{' '}
+            <span>{personalInfo.currentWorkplace || '-'}</span>
           </div>
           <div className="sm:col-span-2">
             <span className="font-semibold text-slate-600">ที่อยู่ตามทะเบียนบ้าน (Permanent Address):</span>{' '}
@@ -338,41 +331,10 @@ export function PrintableApplicationSheet({
         </>
       )}
 
-      {/* Emergency Contact (Section 2 in streamlined form, or shown when present) */}
-      {(hasEmergencyDetails || !isLegacyFull) && (
-        <div className="mt-5">
-          <div className="bg-sky-100/90 px-3 py-1.5 text-sm font-bold text-slate-900 border border-sky-200">
-            2. บุคคลที่สามารถติดต่อได้ในกรณีฉุกเฉิน (Contact person in case of emergency)
-          </div>
-          <div className="grid grid-cols-1 gap-x-6 gap-y-2 border-x border-b border-slate-200 p-3 text-xs sm:grid-cols-2">
-            <div>
-              <span className="font-semibold text-slate-600">ชื่อ-นามสกุล (Name-Lastname):</span>{' '}
-              <span>{emergencyContact.fullName || '-'}</span>
-            </div>
-            <div>
-              <span className="font-semibold text-slate-600">ความสัมพันธ์ (Relationship):</span>{' '}
-              <span>{emergencyContact.relationship || '-'}</span>
-            </div>
-            <div className="sm:col-span-2">
-              <span className="font-semibold text-slate-600">ที่อยู่ (Address):</span>{' '}
-              <span>{emergencyContact.address || '-'}</span>
-            </div>
-            <div>
-              <span className="font-semibold text-slate-600">เบอร์โทรศัพท์มือถือ (Mobile Phone):</span>{' '}
-              <span className="font-mono tabular-nums">{emergencyContact.mobilePhone || '-'}</span>
-            </div>
-            <div>
-              <span className="font-semibold text-slate-600">เบอร์ติดต่อ (Telephone):</span>{' '}
-              <span className="font-mono tabular-nums">{emergencyContact.landLine || '-'}</span>
-            </div>
-          </div>
-        </div>
-      )}
-
       {/* Attached Documents Summary */}
       <div className="mt-5">
         <div className="bg-sky-100/90 px-3 py-1.5 text-sm font-bold text-slate-900 border border-sky-200">
-          3. เอกสารประกอบการสมัครที่แนบออนไลน์ ({data.documents.length} รายการ)
+          2. เอกสารประกอบการสมัครที่แนบออนไลน์ ({data.documents.length} รายการ)
         </div>
         <div className="border-x border-b border-slate-200 p-3 text-xs">
           {data.documents.length === 0 ? (

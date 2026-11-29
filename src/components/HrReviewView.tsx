@@ -554,11 +554,17 @@ export function HrReviewView({ onLogout }: HrReviewViewProps) {
                           </div>
                           <p className="font-display mt-1.5 text-base font-semibold text-teal-950">
                             {app.personalInfo.title} {app.personalInfo.fullNameTh}
+                            {app.personalInfo.nicknameTh ? ` (${app.personalInfo.nicknameTh})` : ''}
                           </p>
                           <p className="mt-1 text-xs text-teal-900/75 tabular-nums">
-                            โทร {app.personalInfo.mobileNumber} · ใบประกอบฯ{' '}
-                            {app.nursingQualification.licenseNumber || '-'}
+                            โทร {app.personalInfo.mobileNumber}
+                            {app.personalInfo.lineId ? ` · Line: ${app.personalInfo.lineId}` : ''}
                           </p>
+                          {app.personalInfo.currentWorkplace && (
+                            <p className="mt-0.5 truncate text-xs text-teal-900/70">
+                              ที่ทำงาน: {app.personalInfo.currentWorkplace}
+                            </p>
+                          )}
                         </button>
                       </motion.div>
                     );

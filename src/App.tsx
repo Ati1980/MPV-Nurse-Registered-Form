@@ -7,7 +7,6 @@ import { HrReviewView } from './components/HrReviewView.tsx';
 import { ReviewAndSubmit } from './components/ReviewAndSubmit.tsx';
 import { StatusTrackerView } from './components/StatusTrackerView.tsx';
 import { StepDocuments } from './components/StepDocuments.tsx';
-import { StepEmergencyContact } from './components/StepEmergencyContact.tsx';
 import { StepPersonalInfo } from './components/StepPersonalInfo.tsx';
 import { TopBar, type ActivePage } from './components/TopBar.tsx';
 import type {
@@ -103,9 +102,18 @@ export default function App() {
       const saved = localStorage.getItem(DRAFT_STORAGE_KEY);
       if (saved) {
         const parsed = JSON.parse(saved) as Partial<ApplicationFormData>;
+        const defaults = createInitialApplicationData();
         const merged: ApplicationFormData = {
-          ...createInitialApplicationData(),
+          ...defaults,
           ...parsed,
+          personalInfo: {
+            ...defaults.personalInfo,
+            ...(parsed.personalInfo ?? {}),
+          },
+          emergencyContact: {
+            ...defaults.emergencyContact,
+            ...(parsed.emergencyContact ?? {}),
+          },
         };
         if (
           Array.isArray(merged.workExperiences) &&
@@ -467,18 +475,7 @@ export default function App() {
 
                     <div className="border-t border-teal-900/10" />
 
-                    {/* Section 2: บุคคลที่สามารถติดต่อได้ในกรณีฉุกเฉิน */}
-                    <StepEmergencyContact
-                      emergencyContact={formData.emergencyContact}
-                      errors={errors}
-                      onChange={(emergencyContact) =>
-                        setFormData((prev) => ({ ...prev, emergencyContact }))
-                      }
-                    />
-
-                    <div className="border-t border-teal-900/10" />
-
-                    {/* Section 3: แนบเอกสารประกอบการสมัครออนไลน์ */}
+                    {/* Section 2: แนบเอกสารประกอบการสมัครออนไลน์ */}
                     <StepDocuments
                       documents={formData.documents}
                       truthfulnessAccepted={formData.truthfulnessAccepted}

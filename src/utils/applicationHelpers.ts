@@ -151,6 +151,7 @@ export function createInitialApplicationData(): ApplicationFormData {
       email: '',
       idCardOrPassport: '',
       lineId: '',
+      currentWorkplace: '',
       permanentAddress: '',
       permanentLandLine: '',
       presentAddress: '',
@@ -267,13 +268,11 @@ export function validateStep1Personal(data: ApplicationFormData): ValidationErro
   } else if (!isThaiOnlyValid(p.fullNameTh)) {
     errors['personalInfo.fullNameTh'] = 'กรุณากรอกชื่อ-นามสกุลเป็นภาษาไทยเท่านั้น และห้ามใส่ตัวเลข';
   }
+  if (!(p.nicknameTh || '').trim()) {
+    errors['personalInfo.nicknameTh'] = 'กรุณากรอกชื่อเล่น';
+  }
   if (!p.dateOfBirth) errors['personalInfo.dateOfBirth'] = 'กรุณาระบุวัน/เดือน/ปีเกิด';
   if (!p.age.trim()) errors['personalInfo.age'] = 'กรุณาระบุอายุ';
-  if (!p.placeOfBirth.trim()) {
-    errors['personalInfo.placeOfBirth'] = 'กรุณาระบุภูมิลำเนา';
-  } else if (!isThaiOnlyValid(p.placeOfBirth)) {
-    errors['personalInfo.placeOfBirth'] = 'กรุณากรอกภูมิลำเนาเป็นภาษาไทยเท่านั้น และห้ามใส่ตัวเลข';
-  }
   if (!p.nationality.trim()) {
     errors['personalInfo.nationality'] = 'กรุณาระบุสัญชาติ';
   } else if (!isThaiOnlyValid(p.nationality)) {
@@ -287,12 +286,6 @@ export function validateStep1Personal(data: ApplicationFormData): ValidationErro
     errors['personalInfo.mobileNumber'] = 'กรุณากรอกเบอร์มือถือเป็นตัวเลขเท่านั้น (เช่น 0812345678)';
   }
 
-  if (!p.email.trim()) {
-    errors['personalInfo.email'] = 'กรุณากรอกอีเมล';
-  } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(p.email.trim())) {
-    errors['personalInfo.email'] = 'รูปแบบอีเมลไม่ถูกต้อง';
-  }
-
   const cleanId = p.idCardOrPassport.trim();
   if (!cleanId) {
     errors['personalInfo.idCardOrPassport'] = 'กรุณากรอกเลขที่บัตรประชาชนหรือหนังสือเดินทาง';
@@ -300,6 +293,11 @@ export function validateStep1Personal(data: ApplicationFormData): ValidationErro
     errors['personalInfo.idCardOrPassport'] = 'กรุณากรอกเป็นตัวเลขเท่านั้น (0-9)';
   } else if (cleanId.length < 6) {
     errors['personalInfo.idCardOrPassport'] = 'เลขที่บัตรประชาชนไม่สมบูรณ์';
+  }
+
+  if (!(p.currentWorkplace || '').trim()) {
+    errors['personalInfo.currentWorkplace'] =
+      'กรุณาระบุสถานที่ทำงานปัจจุบัน (หากไม่ได้ทำงานกรุณาระบุ -)';
   }
 
   if (p.permanentLandLine.trim() && !isDigitsOnlyValid(p.permanentLandLine)) {
@@ -431,7 +429,6 @@ export function validateStep4Documents(data: ApplicationFormData): ValidationErr
 export function validateAllSteps(data: ApplicationFormData): ValidationErrors {
   return {
     ...validateStep1Personal(data),
-    ...validateEmergencyContact(data),
     ...validateStep4Documents(data),
   };
 }

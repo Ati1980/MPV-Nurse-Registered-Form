@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { AnimatePresence, motion } from 'motion/react';
 import {
   AlertTriangle,
+  ArchiveRestore,
   Cloud,
   Download,
   ExternalLink,
@@ -12,6 +12,7 @@ import {
   LogOut,
   Printer,
   RefreshCw,
+  RotateCcw,
   ScrollText,
   Trash2,
   UploadCloud,
@@ -25,13 +26,18 @@ import type {
 } from '../types/application.ts';
 import {
   attachMissingApplicationFileApi,
+  backupApplicationBeforeDeleteApi,
   deleteApplicationApi,
   fetchCloudApplicationsApi,
   getStoredHrPin,
   listApplicationsApi,
+  listDeletedBackupsApi,
+  removeDeletedBackupApi,
   resolveApplicationFileApi,
+  restoreDeletedApplicationApi,
   syncLocalApplicationToCloudApi,
   updateApplicationStatusApi,
+  type DeletedApplicationBackup,
 } from '../utils/apiClient.ts';
 import {
   formatBytes,
@@ -74,6 +80,10 @@ export function HrReviewView({ onLogout }: HrReviewViewProps) {
   const [deleteTarget, setDeleteTarget] = useState<SubmittedApplicationRecord | null>(null);
   const [deleting, setDeleting] = useState(false);
 
+  const [deletedBackups, setDeletedBackups] = useState<DeletedApplicationBackup[]>([]);
+  const [restoreModalOpen, setRestoreModalOpen] = useState(false);
+  const [restoringId, setRestoringId] = useState<string | null>(null);
+
   const [previewState, setPreviewState] = useState<{
     doc: UploadedDocumentItem;
     loading: boolean;
@@ -93,11 +103,13 @@ export function HrReviewView({ onLogout }: HrReviewViewProps) {
     setError(null);
     const hrPin = getStoredHrPin();
     try {
-      const [localList, cloudList] = await Promise.all([
+      const [localList, cloudList, backupsList] = await Promise.all([
         listApplicationsApi(),
         isSupabaseConfigured && hrPin ? fetchCloudApplicationsApi(hrPin) : Promise.resolve(null),
+        listDeletedBackupsApi(),
       ]);
       setLocalApplications(localList);
+      setDeletedBackups(backupsList);
       if (cloudList !== null) {
         setCloudApplications(cloudList);
         setCloudSyncedOnce(true);
@@ -351,16 +363,38 @@ export function HrReviewView({ onLogout }: HrReviewViewProps) {
     if (!deleteTarget) return;
     setDeleting(true);
     setError(null);
-    const targetId = deleteTarget.applicationId;
+    const targetRecord = deleteTarget;
+    const targetId = targetRecord.applicationId;
     try {
+      const backup = await backupApplicationBeforeDeleteApi(targetRecord);
+      setDeletedBackups((prev) => [
+        backup,
+        ...prev.filter((item) => item.applicationId !== backup.applicationId),
+      ]);
+
       await deleteApplicationApi(
         targetId,
-        deleteTarget.documents.map((d) => d.id)
+        (targetRecord.documents || []).map((d) => d.id)
       );
+
+      const remaining = applications.filter((item) => item.applicationId !== targetId);
       setLocalApplications((prev) => prev.filter((item) => item.applicationId !== targetId));
       setCloudApplications((prev) => prev.filter((item) => item.applicationId !== targetId));
-      if (selectedId === targetId) {
-        setSelectedId(null);
+
+      if (selectedId === targetId || !remaining.some((item) => item.applicationId === selectedId)) {
+        const nextSelected = remaining[0] ?? null;
+        lastSyncedNoteAppIdRef.current = nextSelected?.applicationId ?? null;
+        setSelectedId(nextSelected?.applicationId ?? null);
+        setNoteDraft(nextSelected?.hrNote || '');
+        try {
+          if (nextSelected) {
+            sessionStorage.setItem(HR_SELECTED_ID_STORAGE_KEY, nextSelected.applicationId);
+          } else {
+            sessionStorage.removeItem(HR_SELECTED_ID_STORAGE_KEY);
+          }
+        } catch {
+          // Ignore storage error
+        }
       }
       setDeleteTarget(null);
     } catch (err) {
@@ -373,6 +407,53 @@ export function HrReviewView({ onLogout }: HrReviewViewProps) {
     } finally {
       setDeleting(false);
     }
+  };
+
+  const handleRestoreBackup = async (backup: DeletedApplicationBackup) => {
+    setRestoringId(backup.applicationId);
+    setError(null);
+    try {
+      const restored = await restoreDeletedApplicationApi(backup);
+      setLocalApplications((prev) => [
+        restored,
+        ...prev.filter((item) => item.applicationId !== restored.applicationId),
+      ]);
+      if (isSupabaseConfigured) {
+        setCloudApplications((prev) => [
+          restored,
+          ...prev.filter((item) => item.applicationId !== restored.applicationId),
+        ]);
+      }
+
+      const nextBackups = deletedBackups.filter(
+        (b) => b.applicationId !== backup.applicationId
+      );
+      setDeletedBackups(nextBackups);
+
+      lastSyncedNoteAppIdRef.current = restored.applicationId;
+      setSelectedId(restored.applicationId);
+      setNoteDraft(restored.hrNote || '');
+      try {
+        sessionStorage.setItem(HR_SELECTED_ID_STORAGE_KEY, restored.applicationId);
+      } catch {
+        // Ignore storage error
+      }
+
+      if (nextBackups.length === 0) {
+        setRestoreModalOpen(false);
+      }
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : 'ไม่สามารถกู้คืนข้อมูลใบสมัครได้ กรุณาลองใหม่อีกครั้ง'
+      );
+    } finally {
+      setRestoringId(null);
+    }
+  };
+
+  const handlePurgeBackup = async (applicationId: string) => {
+    await removeDeletedBackupApi(applicationId);
+    setDeletedBackups((prev) => prev.filter((b) => b.applicationId !== applicationId));
   };
 
   const handleUpdateStatus = async (status: ApplicationStatus) => {
@@ -450,6 +531,21 @@ export function HrReviewView({ onLogout }: HrReviewViewProps) {
 
             <button
               type="button"
+              onClick={() => setRestoreModalOpen(true)}
+              title="ดูและกู้คืนข้อมูลใบสมัครที่ลบไว้"
+              className="btn-lift inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-amber-700/20 bg-amber-50/90 px-2.5 py-1.5 text-xs font-semibold text-amber-900 hover:bg-amber-100 cursor-pointer"
+            >
+              <ArchiveRestore className="h-3.5 w-3.5 text-amber-700" />
+              <span>กู้คืน</span>
+              {deletedBackups.length > 0 && (
+                <span className="inline-flex min-w-[18px] items-center justify-center rounded-md bg-amber-700 px-1 py-0.2 text-[10px] font-bold text-white tabular-nums">
+                  {deletedBackups.length}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
               onClick={() => void fetchApplications()}
               className="btn-lift inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-teal-900/15 bg-white/80 px-4 py-2 text-sm font-medium text-teal-950 hover:bg-white cursor-pointer"
             >
@@ -490,12 +586,22 @@ export function HrReviewView({ onLogout }: HrReviewViewProps) {
           </div>
         )}
 
-        {!loading && !error && applications.length === 0 && (
+        {!loading && applications.length === 0 && (
           <div className="py-12 text-center">
             <p className="text-base font-medium text-teal-950">ยังไม่มีใบสมัครที่ส่งเข้ามาในระบบ</p>
             <p className="mt-1 text-sm text-teal-900/70">
               เมื่อผู้สมัครยื่นใบสมัครออนไลน์ ข้อมูลและไฟล์เอกสารแนบจะแสดงที่นี่โดยอัตโนมัติ
             </p>
+            {deletedBackups.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setRestoreModalOpen(true)}
+                className="btn-lift mt-4 inline-flex min-h-[38px] items-center gap-2 rounded-xl border border-amber-700/25 bg-amber-50 px-3.5 py-2 text-xs font-semibold text-amber-950 hover:bg-amber-100 cursor-pointer"
+              >
+                <ArchiveRestore className="h-4 w-4 text-amber-700" />
+                <span>กู้คืนข้อมูลใบสมัครที่ลบไว้ ({deletedBackups.length} รายการ)</span>
+              </button>
+            )}
           </div>
         )}
 
@@ -504,87 +610,71 @@ export function HrReviewView({ onLogout }: HrReviewViewProps) {
             {/* Applicant List (Scrollable when many cards) */}
             <div className="lg:col-span-4">
               <div className="custom-scrollbar max-h-[380px] space-y-2.5 overflow-y-auto overscroll-contain p-1 pr-2 lg:max-h-[540px]">
-                <AnimatePresence initial={false}>
-                  {applications.map((app, idx) => {
-                    const active = selectedApp?.applicationId === app.applicationId;
-                    const statusStyle = getApplicationStatusStyle(app.status);
-                    return (
-                      <motion.div
-                        key={app.applicationId}
-                        layout
-                        initial={{ opacity: 0, y: 10 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        exit={{ opacity: 0, scale: 0.95 }}
-                        transition={{
-                          duration: 0.24,
-                          delay: Math.min(idx * 0.04, 0.24),
-                          ease: [0.16, 1, 0.3, 1],
-                        }}
-                        className={`interactive-card relative rounded-2xl border ${
-                          active
-                            ? 'border-teal-700 bg-white shadow-sm'
-                            : 'border-teal-900/10 bg-white/60 hover:bg-white/90'
-                        }`}
+                {applications.map((app) => {
+                  const active = selectedApp?.applicationId === app.applicationId;
+                  const statusStyle = getApplicationStatusStyle(app.status);
+                  return (
+                    <div
+                      key={app.applicationId}
+                      className={`interactive-card relative rounded-2xl border transition-colors ${
+                        active
+                          ? 'border-teal-700 bg-white shadow-sm'
+                          : 'border-teal-900/10 bg-white/60 hover:bg-white/90'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setDeleteTarget(app)}
+                        title="ลบใบสมัครนี้ (สำรองข้อมูลอัตโนมัติ)"
+                        aria-label={`ลบใบสมัคร ${app.applicationId}`}
+                        className="absolute top-3.5 left-3 z-10 inline-flex h-6 w-6 items-center justify-center rounded-lg border border-rose-200 bg-rose-50/95 text-rose-600 transition-colors hover:border-rose-500 hover:bg-rose-600 hover:text-white cursor-pointer"
                       >
-                        <button
-                          type="button"
-                          onClick={() => setDeleteTarget(app)}
-                          title="ลบใบสมัครนี้"
-                          aria-label={`ลบใบสมัคร ${app.applicationId}`}
-                          className="absolute top-3.5 left-3 z-10 inline-flex h-6 w-6 items-center justify-center rounded-lg border border-rose-200 bg-rose-50/95 text-rose-600 transition-colors hover:border-rose-500 hover:bg-rose-600 hover:text-white cursor-pointer"
-                        >
-                          <X className="h-3.5 w-3.5" />
-                        </button>
+                        <X className="h-3.5 w-3.5" />
+                      </button>
 
-                        <button
-                          type="button"
-                          onClick={() => handleSelectApp(app)}
-                          className="w-full rounded-2xl p-4 pl-11 text-left cursor-pointer"
-                        >
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <span className="font-mono text-xs font-semibold text-teal-800 tabular-nums">
-                              {app.applicationId}
-                            </span>
-                            <span
-                              className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-0.5 text-[11px] font-semibold ${statusStyle.badge}`}
-                            >
-                              <span className={`h-1.5 w-1.5 rounded-full ${statusStyle.dot}`} />
-                              <span>{app.status}</span>
-                            </span>
-                          </div>
-                          <p className="font-display mt-1.5 text-base font-semibold text-teal-950">
-                            {app.personalInfo.title} {app.personalInfo.fullNameTh}
-                            {app.personalInfo.nicknameTh ? ` (${app.personalInfo.nicknameTh})` : ''}
+                      <button
+                        type="button"
+                        onClick={() => handleSelectApp(app)}
+                        className="w-full rounded-2xl p-4 pl-11 text-left cursor-pointer"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="font-mono text-xs font-semibold text-teal-800 tabular-nums">
+                            {app.applicationId}
+                          </span>
+                          <span
+                            className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-0.5 text-[11px] font-semibold ${statusStyle.badge}`}
+                          >
+                            <span className={`h-1.5 w-1.5 rounded-full ${statusStyle.dot}`} />
+                            <span>{app.status}</span>
+                          </span>
+                        </div>
+                        <p className="font-display mt-1.5 text-base font-semibold text-teal-950">
+                          {app.personalInfo.title} {app.personalInfo.fullNameTh}
+                          {app.personalInfo.nicknameTh ? ` (${app.personalInfo.nicknameTh})` : ''}
+                        </p>
+                        <p className="mt-1 text-xs text-teal-900/75 tabular-nums">
+                          โทร {app.personalInfo.mobileNumber}
+                          {app.personalInfo.lineId ? ` · Line: ${app.personalInfo.lineId}` : ''}
+                        </p>
+                        {app.personalInfo.currentWorkplace && (
+                          <p className="mt-0.5 truncate text-xs text-teal-900/70">
+                            ที่ทำงาน: {app.personalInfo.currentWorkplace}
                           </p>
-                          <p className="mt-1 text-xs text-teal-900/75 tabular-nums">
-                            โทร {app.personalInfo.mobileNumber}
-                            {app.personalInfo.lineId ? ` · Line: ${app.personalInfo.lineId}` : ''}
-                          </p>
-                          {app.personalInfo.currentWorkplace && (
-                            <p className="mt-0.5 truncate text-xs text-teal-900/70">
-                              ที่ทำงาน: {app.personalInfo.currentWorkplace}
-                            </p>
-                          )}
-                        </button>
-                      </motion.div>
-                    );
-                  })}
-                </AnimatePresence>
+                        )}
+                      </button>
+                    </div>
+                  );
+                })}
               </div>
             </div>
 
             {/* Selected Applicant Details & Status Controls */}
-            <AnimatePresence mode="wait">
-              {selectedApp && (
-                <motion.div
-                  key={selectedApp.applicationId}
-                  initial={{ opacity: 0, y: 10 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -6 }}
-                  transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
-                  className="space-y-6 lg:col-span-8"
-                >
-                  <div className="rounded-2xl border border-teal-900/12 bg-white/80 p-5">
+            {selectedApp && (
+              <div
+                key={selectedApp.applicationId}
+                className="space-y-6 lg:col-span-8"
+              >
+                <div className="rounded-2xl border border-teal-900/12 bg-white/80 p-5">
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <div>
                         <p className="text-xs text-teal-800">อัปเดตผลการพิจารณาใบสมัคร</p>
@@ -684,9 +774,8 @@ export function HrReviewView({ onLogout }: HrReviewViewProps) {
                       </div>
                     </div>
                   </div>
-                </motion.div>
+                </div>
               )}
-            </AnimatePresence>
           </div>
         )}
       </div>
@@ -711,109 +800,191 @@ export function HrReviewView({ onLogout }: HrReviewViewProps) {
       )}
 
       {/* Confirm Delete Application Modal */}
-      {createPortal(
-        <AnimatePresence>
-          {deleteTarget && (
-            <motion.div
-              role="dialog"
-              aria-modal="true"
-              aria-labelledby="delete-confirm-title"
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: 0.18 }}
-              onClick={(e) => {
-                if (e.target === e.currentTarget && !deleting) {
-                  setDeleteTarget(null);
-                }
-              }}
-              className="no-print fixed inset-0 z-50 flex items-center justify-center bg-teal-950/60 p-4 backdrop-blur-sm"
-            >
-              <motion.div
-                initial={{ opacity: 0, scale: 0.94, y: 12 }}
-                animate={{ opacity: 1, scale: 1, y: 0 }}
-                exit={{ opacity: 0, scale: 0.95, y: 8 }}
-                transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
-                className="w-full max-w-md rounded-3xl border border-rose-200 bg-white p-6 shadow-2xl"
-              >
-                <div className="flex items-start gap-3.5">
-                  <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-rose-100 text-rose-600">
-                    <AlertTriangle className="h-5 w-5" />
+      {deleteTarget &&
+        createPortal(
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="delete-confirm-title"
+            onClick={(e) => {
+              if (e.target === e.currentTarget && !deleting) {
+                setDeleteTarget(null);
+              }
+            }}
+            className="no-print fixed inset-0 z-50 flex items-center justify-center bg-teal-950/60 p-4 backdrop-blur-sm"
+          >
+            <div className="w-full max-w-md rounded-3xl border border-rose-200 bg-white p-6 shadow-2xl">
+              <div className="flex items-start gap-3.5">
+                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-rose-100 text-rose-600">
+                  <AlertTriangle className="h-5 w-5" />
+                </div>
+                <div>
+                  <h3 id="delete-confirm-title" className="font-display text-lg font-bold text-teal-950">
+                    ยืนยันการลบใบสมัคร
+                  </h3>
+                  <p className="mt-1 text-sm text-teal-900/80">
+                    ต้องการลบข้อมูลใบสมัครของ{' '}
+                    <span className="font-semibold text-teal-950">
+                      {deleteTarget.personalInfo.title} {deleteTarget.personalInfo.fullNameTh}
+                    </span>{' '}
+                    (<span className="font-mono font-semibold">{deleteTarget.applicationId}</span>) ใช่หรือไม่?
+                  </p>
+                  <p className="mt-2 text-xs text-amber-800">
+                    ระบบจะสำรองข้อมูลและไฟล์แนบของใบสมัครนี้เก็บไว้ให้อัตโนมัติ สามารถกดปุ่ม &ldquo;กู้คืน&rdquo; เพื่อนำกลับมาได้ภายหลัง
+                  </p>
+                </div>
+              </div>
+
+              <div className="mt-6 flex flex-wrap justify-end gap-2.5">
+                <button
+                  type="button"
+                  disabled={deleting}
+                  onClick={() => setDeleteTarget(null)}
+                  className="btn-lift inline-flex min-h-[42px] items-center justify-center rounded-xl border border-teal-900/15 bg-white px-4 py-2 text-sm font-medium text-teal-950 hover:bg-teal-50 disabled:opacity-50 cursor-pointer"
+                >
+                  ยกเลิก
+                </button>
+                <button
+                  type="button"
+                  disabled={deleting}
+                  onClick={() => void handleConfirmDelete()}
+                  className="btn-lift inline-flex min-h-[42px] items-center justify-center gap-2 rounded-xl bg-rose-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-rose-700 disabled:opacity-50 cursor-pointer"
+                >
+                  {deleting ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Trash2 className="h-4 w-4" />
+                  )}
+                  <span>{deleting ? 'กำลังสำรองและลบ...' : 'ยืนยันลบใบสมัคร'}</span>
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
+
+      {/* Restore Deleted Applications Modal */}
+      {restoreModalOpen &&
+        createPortal(
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="restore-backup-title"
+            onClick={(e) => {
+              if (e.target === e.currentTarget && !restoringId) {
+                setRestoreModalOpen(false);
+              }
+            }}
+            className="no-print fixed inset-0 z-50 flex items-center justify-center bg-teal-950/60 p-4 backdrop-blur-sm"
+          >
+            <div className="flex max-h-[85vh] w-full max-w-xl flex-col overflow-hidden rounded-3xl border border-amber-200 bg-white shadow-2xl">
+              <div className="flex items-center justify-between gap-3 border-b border-teal-900/10 px-6 py-4">
+                <div className="flex items-center gap-2.5">
+                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-100 text-amber-800">
+                    <ArchiveRestore className="h-4 w-4" />
                   </div>
                   <div>
-                    <h3 id="delete-confirm-title" className="font-display text-lg font-bold text-teal-950">
-                      ยืนยันการลบใบสมัคร
+                    <h3 id="restore-backup-title" className="font-display text-base font-bold text-teal-950">
+                      ข้อมูลใบสมัครที่สำรองไว้ ({deletedBackups.length} รายการ)
                     </h3>
-                    <p className="mt-1 text-sm text-teal-900/80">
-                      ต้องการลบข้อมูลใบสมัครของ{' '}
-                      <span className="font-semibold text-teal-950">
-                        {deleteTarget.personalInfo.title} {deleteTarget.personalInfo.fullNameTh}
-                      </span>{' '}
-                      (<span className="font-mono font-semibold">{deleteTarget.applicationId}</span>) ใช่หรือไม่?
-                    </p>
-                    <p className="mt-2 text-xs text-rose-700">
-                      การลบจะนำข้อมูลใบสมัครและไฟล์เอกสารแนบทั้งหมดออกจากระบบอย่างถาวรและไม่สามารถกู้คืนได้
+                    <p className="text-xs text-teal-900/70">
+                      กด &ldquo;กู้คืน&rdquo; เพื่อนำใบสมัครและไฟล์เอกสารกลับเข้าสู่ระบบ
                     </p>
                   </div>
                 </div>
+                <button
+                  type="button"
+                  disabled={Boolean(restoringId)}
+                  onClick={() => setRestoreModalOpen(false)}
+                  aria-label="ปิดหน้าต่างกู้คืนข้อมูล"
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-xl border border-teal-900/15 bg-white text-teal-900 hover:bg-slate-100 cursor-pointer"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
 
-                <div className="mt-6 flex flex-wrap justify-end gap-2.5">
-                  <button
-                    type="button"
-                    disabled={deleting}
-                    onClick={() => setDeleteTarget(null)}
-                    className="btn-lift inline-flex min-h-[42px] items-center justify-center rounded-xl border border-teal-900/15 bg-white px-4 py-2 text-sm font-medium text-teal-950 hover:bg-teal-50 disabled:opacity-50 cursor-pointer"
-                  >
-                    ยกเลิก
-                  </button>
-                  <button
-                    type="button"
-                    disabled={deleting}
-                    onClick={() => void handleConfirmDelete()}
-                    className="btn-lift inline-flex min-h-[42px] items-center justify-center gap-2 rounded-xl bg-rose-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-rose-700 disabled:opacity-50 cursor-pointer"
-                  >
-                    {deleting ? (
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                    ) : (
-                      <Trash2 className="h-4 w-4" />
-                    )}
-                    <span>{deleting ? 'กำลังลบ...' : 'ยืนยันลบใบสมัคร'}</span>
-                  </button>
-                </div>
-              </motion.div>
-            </motion.div>
-          )}
-        </AnimatePresence>,
-        document.body
-      )}
+              <div className="custom-scrollbar flex-1 space-y-2.5 overflow-y-auto p-5">
+                {deletedBackups.length === 0 ? (
+                  <p className="py-8 text-center text-sm text-teal-900/70">
+                    ยังไม่มีข้อมูลสำรองจากการลบในเครื่องนี้
+                  </p>
+                ) : (
+                  deletedBackups.map((backup) => {
+                    const isRestoring = restoringId === backup.applicationId;
+                    const rec = backup.record;
+                    return (
+                      <div
+                        key={backup.applicationId}
+                        className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-teal-900/10 bg-slate-50/80 p-3.5"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-mono text-xs font-semibold text-teal-800 tabular-nums">
+                              {rec.applicationId}
+                            </span>
+                            <span className="text-[11px] text-slate-500 tabular-nums">
+                              ลบเมื่อ {formatThaiDateTime(backup.deletedAt)}
+                            </span>
+                          </div>
+                          <p className="mt-1 truncate text-sm font-semibold text-teal-950">
+                            {rec.personalInfo.title} {rec.personalInfo.fullNameTh}
+                          </p>
+                          <p className="text-xs text-teal-900/75 tabular-nums">
+                            โทร {rec.personalInfo.mobileNumber} · เอกสาร {(rec.documents || []).length} ไฟล์
+                          </p>
+                        </div>
+
+                        <div className="flex items-center gap-2 shrink-0">
+                          <button
+                            type="button"
+                            disabled={Boolean(restoringId)}
+                            onClick={() => void handleRestoreBackup(backup)}
+                            className="btn-lift inline-flex min-h-[34px] items-center gap-1.5 rounded-xl bg-teal-800 px-3 py-1.5 text-xs font-semibold text-white hover:bg-teal-900 disabled:opacity-50 cursor-pointer"
+                          >
+                            {isRestoring ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            ) : (
+                              <RotateCcw className="h-3.5 w-3.5" />
+                            )}
+                            <span>{isRestoring ? 'กำลังกู้คืน...' : 'กู้คืน'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={Boolean(restoringId)}
+                            onClick={() => void handlePurgeBackup(backup.applicationId)}
+                            title="ลบข้อมูลสำรองนี้ออกถาวร"
+                            aria-label={`ลบข้อมูลสำรอง ${backup.applicationId}`}
+                            className="inline-flex min-h-[34px] min-w-[34px] items-center justify-center rounded-xl border border-rose-200 bg-white text-rose-600 hover:bg-rose-50 disabled:opacity-50 cursor-pointer"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
 
       {/* Attachment Preview Modal */}
-      {createPortal(
-        <AnimatePresence>
-          {previewState && (
-            <motion.div
-              role="dialog"
-              aria-modal="true"
-              aria-label={`เอกสารแนบ ${previewState.doc.fileName}`}
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: 0.18 }}
-              onClick={(e) => {
-                if (e.target === e.currentTarget) {
-                  closePreviewModal();
-                }
-              }}
-              className="no-print fixed inset-0 z-50 flex items-center justify-center bg-teal-950/65 p-3 sm:p-6 backdrop-blur-sm"
-            >
-              <motion.div
-                initial={{ opacity: 0, scale: 0.95, y: 12 }}
-                animate={{ opacity: 1, scale: 1, y: 0 }}
-                exit={{ opacity: 0, scale: 0.96, y: 8 }}
-                transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
-                className="flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-3xl bg-white shadow-2xl"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-teal-900/10 px-5 py-3.5">
+      {previewState &&
+        createPortal(
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={`เอกสารแนบ ${previewState.doc.fileName}`}
+            onClick={(e) => {
+              if (e.target === e.currentTarget) {
+                closePreviewModal();
+              }
+            }}
+            className="no-print fixed inset-0 z-50 flex items-center justify-center bg-teal-950/65 p-3 sm:p-6 backdrop-blur-sm"
+          >
+            <div className="flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-3xl bg-white shadow-2xl">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-teal-900/10 px-5 py-3.5">
                   <div className="min-w-0">
                     <p className="truncate text-sm font-semibold text-teal-950">
                       {previewState.doc.fileName}
@@ -926,13 +1097,11 @@ export function HrReviewView({ onLogout }: HrReviewViewProps) {
                       className="h-[74vh] w-full rounded-xl border border-slate-200 bg-white"
                     />
                   ) : null}
-                </div>
-              </motion.div>
-            </motion.div>
-          )}
-        </AnimatePresence>,
-        document.body
-      )}
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
     </div>
   );
 }

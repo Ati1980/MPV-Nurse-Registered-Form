@@ -294,6 +294,65 @@ async function startServer(): Promise<void> {
     res.json({ success: true, removedLocal });
   });
 
+  app.post('/api/applications/restore', (req, res) => {
+    const payload = req.body as Partial<SubmittedApplicationRecord> | undefined;
+    if (
+      !payload ||
+      typeof payload.applicationId !== 'string' ||
+      !payload.applicationId.trim() ||
+      !payload.personalInfo
+    ) {
+      res.status(400).json({ error: 'ข้อมูลสำหรับกู้คืนไม่ถูกต้อง' });
+      return;
+    }
+
+    const applicationId = payload.applicationId.trim();
+    const storedDocuments: UploadedDocumentItem[] = Array.isArray(payload.documents)
+      ? payload.documents.map((doc) => saveBase64Document(applicationId, doc))
+      : [];
+
+    const restoredRecord: SubmittedApplicationRecord = {
+      personalInfo: payload.personalInfo,
+      hasNoWorkExperience: Boolean(payload.hasNoWorkExperience),
+      workExperiences: Array.isArray(payload.workExperiences) ? payload.workExperiences : [],
+      educationBackground: Array.isArray(payload.educationBackground)
+        ? payload.educationBackground
+        : [],
+      nursingQualification: payload.nursingQualification ?? {
+        licenseNumber: '',
+        licenseIssueDate: '',
+        licenseExpiryDate: '',
+        occupationalHealthTrained: false,
+        occupationalHealthHours: '',
+        blsAclsCertified: false,
+        shiftWorkReady: true,
+        availableStartDate: '',
+        expectedSalary: '',
+        clinicalSkillsNote: '',
+      },
+      emergencyContact: payload.emergencyContact ?? {
+        fullName: '',
+        relationship: '',
+        address: '',
+        mobilePhone: '',
+        landLine: '',
+      },
+      documents: storedDocuments,
+      pdpaAccepted: Boolean(payload.pdpaAccepted),
+      truthfulnessAccepted: Boolean(payload.truthfulnessAccepted),
+      applicationId,
+      submittedAt: payload.submittedAt || new Date().toISOString(),
+      status: payload.status || 'ได้รับใบสมัครแล้ว',
+      hrNote: payload.hrNote,
+    };
+
+    const records = readApplications().filter((r) => r.applicationId !== applicationId);
+    records.unshift(restoredRecord);
+    writeApplications(records);
+
+    res.status(201).json({ success: true, application: restoredRecord });
+  });
+
   const isProd = process.env.NODE_ENV === 'production' && fs.existsSync(path.resolve('dist'));
   if (!isProd) {
     const { createServer: createViteServer } = await import('vite');

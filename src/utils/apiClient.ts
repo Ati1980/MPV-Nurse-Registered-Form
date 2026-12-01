@@ -9,13 +9,20 @@ import type {
 } from '../types/application.ts';
 import { createDefaultEducationRows } from './applicationHelpers.ts';
 import {
+  deleteBackupFromIdb,
   deleteSubmittedFilesFromIdb,
+  loadDeletedBackupsFromIdb,
   loadSubmittedFileFromIdb,
+  saveDeletedBackupToIdb,
   saveSingleSubmittedFileToIdb,
   saveSubmittedFilesToIdb,
+  type DeletedApplicationBackup,
 } from './draftStorage.ts';
 
+export type { DeletedApplicationBackup };
+
 const FALLBACK_STORAGE_KEY = 'mpv_nurse_2570_submitted_records_v1';
+const DELETED_BACKUPS_FALLBACK_KEY = 'mpv_nurse_2570_deleted_backups_v1';
 const HR_PIN_SESSION_KEY = 'mpv_hr_pin_session_v1';
 const HR_PIN_TTL_MS = 12 * 60 * 60 * 1000;
 
@@ -735,6 +742,196 @@ export async function resolveApplicationFileApi(
   }
 
   return null;
+}
+
+function readLocalBackups(): DeletedApplicationBackup[] {
+  try {
+    const raw = localStorage.getItem(DELETED_BACKUPS_FALLBACK_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as DeletedApplicationBackup[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeLocalBackups(backups: DeletedApplicationBackup[]): void {
+  try {
+    const lite = backups.slice(0, 30).map((b) => ({
+      ...b,
+      record: {
+        ...b.record,
+        documents: (b.record.documents || []).map((d) =>
+          d.dataUrl && d.dataUrl.length > 80_000 ? { ...d, dataUrl: undefined } : d
+        ),
+      },
+    }));
+    localStorage.setItem(DELETED_BACKUPS_FALLBACK_KEY, JSON.stringify(lite));
+  } catch {
+    // Ignore storage quota overflow
+  }
+}
+
+async function hydrateAllDocumentsForBackup(
+  record: SubmittedApplicationRecord
+): Promise<SubmittedApplicationRecord> {
+  const hrPin = getStoredHrPin();
+  const docs = await Promise.all(
+    (record.documents || []).map(async (doc) => {
+      if (doc.dataUrl && doc.dataUrl.startsWith('data:')) {
+        return doc;
+      }
+
+      if (doc.fileUrl) {
+        try {
+          const res = await fetch(doc.fileUrl);
+          const contentType = res.headers.get('content-type') || '';
+          if (
+            res.ok &&
+            !contentType.includes('text/html') &&
+            !contentType.includes('application/json')
+          ) {
+            const blob = await res.blob();
+            const dataUrl = await new Promise<string>((resolve) => {
+              const reader = new FileReader();
+              reader.onload = () => resolve(String(reader.result || ''));
+              reader.onerror = () => resolve('');
+              reader.readAsDataURL(blob);
+            });
+            if (dataUrl.startsWith('data:')) {
+              return { ...doc, dataUrl };
+            }
+          }
+        } catch {
+          // Ignore unavailable Express file URL
+        }
+      }
+
+      const idbFile = await loadSubmittedFileFromIdb(record.applicationId, doc.id);
+      if (idbFile?.dataUrl?.startsWith('data:')) {
+        return { ...doc, dataUrl: idbFile.dataUrl };
+      }
+
+      if (supabase && hrPin) {
+        try {
+          const { data, error } = await supabase.rpc('hr_get_application_file', {
+            p_pin: hrPin,
+            p_application_id: record.applicationId,
+            p_doc_id: doc.id,
+          });
+          if (!error && data && typeof data === 'object') {
+            const stored = data as { dataUrl?: string };
+            if (stored.dataUrl && stored.dataUrl.startsWith('data:')) {
+              return { ...doc, dataUrl: stored.dataUrl };
+            }
+          }
+        } catch {
+          // Ignore cloud file fetch error during backup
+        }
+      }
+
+      const localRec = readLocalRecords().find(
+        (r) => r.applicationId === record.applicationId
+      );
+      const localDoc = localRec?.documents.find((d) => d.id === doc.id);
+      if (localDoc?.dataUrl?.startsWith('data:')) {
+        return { ...doc, dataUrl: localDoc.dataUrl };
+      }
+
+      return doc;
+    })
+  );
+
+  return {
+    ...record,
+    documents: docs,
+  };
+}
+
+export async function backupApplicationBeforeDeleteApi(
+  record: SubmittedApplicationRecord
+): Promise<DeletedApplicationBackup> {
+  const hydratedRecord = await hydrateAllDocumentsForBackup(record);
+  const backup: DeletedApplicationBackup = {
+    applicationId: record.applicationId,
+    deletedAt: new Date().toISOString(),
+    record: hydratedRecord,
+  };
+
+  await saveDeletedBackupToIdb(backup);
+  const existing = readLocalBackups().filter(
+    (b) => b.applicationId !== backup.applicationId
+  );
+  writeLocalBackups([backup, ...existing]);
+  return backup;
+}
+
+export async function listDeletedBackupsApi(): Promise<DeletedApplicationBackup[]> {
+  const [idbBackups, localBackups] = await Promise.all([
+    loadDeletedBackupsFromIdb(),
+    Promise.resolve(readLocalBackups()),
+  ]);
+
+  const byId = new Map<string, DeletedApplicationBackup>();
+  for (const item of localBackups) {
+    byId.set(item.applicationId, item);
+  }
+  for (const item of idbBackups) {
+    byId.set(item.applicationId, item);
+  }
+
+  return Array.from(byId.values()).sort(
+    (a, b) => new Date(b.deletedAt).getTime() - new Date(a.deletedAt).getTime()
+  );
+}
+
+export async function removeDeletedBackupApi(applicationId: string): Promise<void> {
+  await deleteBackupFromIdb(applicationId);
+  const remaining = readLocalBackups().filter((b) => b.applicationId !== applicationId);
+  writeLocalBackups(remaining);
+}
+
+export async function restoreDeletedApplicationApi(
+  backup: DeletedApplicationBackup
+): Promise<SubmittedApplicationRecord> {
+  let restoredRecord: SubmittedApplicationRecord = backup.record;
+
+  try {
+    const res = await fetch('/api/applications/restore', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(backup.record),
+    });
+    const contentType = res.headers.get('content-type') || '';
+    if (res.ok && contentType.includes('application/json')) {
+      const data = (await res.json()) as { application?: SubmittedApplicationRecord };
+      if (data.application) {
+        const docsById = new Map((backup.record.documents || []).map((d) => [d.id, d]));
+        restoredRecord = {
+          ...data.application,
+          documents: (data.application.documents || []).map((d) => {
+            const orig = docsById.get(d.id);
+            return orig?.dataUrl && !d.dataUrl ? { ...d, dataUrl: orig.dataUrl } : d;
+          }),
+        };
+      }
+    }
+  } catch {
+    // Ignore local Express miss on static host
+  }
+
+  if (supabase) {
+    await syncLocalApplicationToCloudApi(restoredRecord);
+  }
+
+  await saveSubmittedFilesToIdb(restoredRecord.applicationId, restoredRecord.documents || []);
+  const existing = readLocalRecords().filter(
+    (r) => r.applicationId !== restoredRecord.applicationId
+  );
+  writeLocalRecords([restoredRecord, ...existing]);
+
+  await removeDeletedBackupApi(backup.applicationId);
+  return restoredRecord;
 }
 
 export async function deleteApplicationApi(

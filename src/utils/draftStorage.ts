@@ -1,15 +1,22 @@
-import type { UploadedDocumentItem } from '../types/application.ts';
+import type { SubmittedApplicationRecord, UploadedDocumentItem } from '../types/application.ts';
 
 const DB_NAME = 'mpv_nurse_2570_draft_idb';
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 const STORE_NAME = 'draft_files';
 const SUBMITTED_STORE_NAME = 'submitted_files';
+const BACKUP_STORE_NAME = 'deleted_backups';
 const FILES_KEY = 'current_documents';
 
 export interface StoredSubmittedFile {
   dataUrl: string;
   mimeType: string;
   savedAt: string;
+}
+
+export interface DeletedApplicationBackup {
+  applicationId: string;
+  deletedAt: string;
+  record: SubmittedApplicationRecord;
 }
 
 function submittedFileKey(applicationId: string, docId: string): string {
@@ -30,6 +37,9 @@ function openDraftDb(): Promise<IDBDatabase | null> {
         }
         if (!db.objectStoreNames.contains(SUBMITTED_STORE_NAME)) {
           db.createObjectStore(SUBMITTED_STORE_NAME);
+        }
+        if (!db.objectStoreNames.contains(BACKUP_STORE_NAME)) {
+          db.createObjectStore(BACKUP_STORE_NAME);
         }
       };
       request.onsuccess = () => resolve(request.result);
@@ -182,6 +192,63 @@ export async function deleteSubmittedFilesFromIdb(
       for (const docId of docIds) {
         store.delete(submittedFileKey(applicationId, docId));
       }
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+      tx.onabort = () => resolve();
+    });
+  } finally {
+    db.close();
+  }
+}
+
+export async function saveDeletedBackupToIdb(
+  backup: DeletedApplicationBackup
+): Promise<void> {
+  const db = await openDraftDb();
+  if (!db) return;
+  try {
+    await new Promise<void>((resolve) => {
+      const tx = db.transaction(BACKUP_STORE_NAME, 'readwrite');
+      tx.objectStore(BACKUP_STORE_NAME).put(backup, backup.applicationId);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+      tx.onabort = () => resolve();
+    });
+  } finally {
+    db.close();
+  }
+}
+
+export async function loadDeletedBackupsFromIdb(): Promise<DeletedApplicationBackup[]> {
+  const db = await openDraftDb();
+  if (!db) return [];
+  try {
+    return await new Promise<DeletedApplicationBackup[]>((resolve) => {
+      const tx = db.transaction(BACKUP_STORE_NAME, 'readonly');
+      const req = tx.objectStore(BACKUP_STORE_NAME).getAll();
+      req.onsuccess = () => {
+        const list = Array.isArray(req.result)
+          ? (req.result as DeletedApplicationBackup[])
+          : [];
+        list.sort(
+          (a, b) => new Date(b.deletedAt).getTime() - new Date(a.deletedAt).getTime()
+        );
+        resolve(list);
+      };
+      req.onerror = () => resolve([]);
+    });
+  } finally {
+    db.close();
+  }
+}
+
+export async function deleteBackupFromIdb(applicationId: string): Promise<void> {
+  const db = await openDraftDb();
+  if (!db) return;
+  try {
+    await new Promise<void>((resolve) => {
+      const tx = db.transaction(BACKUP_STORE_NAME, 'readwrite');
+      tx.objectStore(BACKUP_STORE_NAME).delete(applicationId);
       tx.oncomplete = () => resolve();
       tx.onerror = () => resolve();
       tx.onabort = () => resolve();

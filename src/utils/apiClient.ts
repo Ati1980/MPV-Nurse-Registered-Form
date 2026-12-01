@@ -353,7 +353,7 @@ export async function submitApplicationApi(
 
   const deduped = existing.filter((r) => r.applicationId !== record.applicationId);
   writeLocalRecords([recordWithLocalData, ...deduped]);
-  return record;
+  return recordWithLocalData;
 }
 
 export async function syncLocalApplicationToCloudApi(
@@ -420,6 +420,43 @@ export async function attachMissingApplicationFileApi(
   }
 }
 
+async function hydratePhotoDocumentFromLocal(
+  record: SubmittedApplicationRecord
+): Promise<SubmittedApplicationRecord> {
+  const docs = Array.isArray(record.documents) ? record.documents : [];
+  const photoDoc = docs.find((d) => d.slotKey === 'photo');
+  if (!photoDoc || (photoDoc.dataUrl && photoDoc.dataUrl.startsWith('data:'))) {
+    return record;
+  }
+
+  let localDataUrl: string | undefined;
+  const idbFile = await loadSubmittedFileFromIdb(record.applicationId, photoDoc.id);
+  if (idbFile?.dataUrl && idbFile.dataUrl.startsWith('data:')) {
+    localDataUrl = idbFile.dataUrl;
+  } else {
+    const localMatch = readLocalRecords().find(
+      (r) => r.applicationId.toUpperCase() === record.applicationId.toUpperCase()
+    );
+    const localPhoto = localMatch?.documents.find(
+      (d) => d.id === photoDoc.id || d.slotKey === 'photo'
+    );
+    if (localPhoto?.dataUrl && localPhoto.dataUrl.startsWith('data:')) {
+      localDataUrl = localPhoto.dataUrl;
+    }
+  }
+
+  if (!localDataUrl) {
+    return record;
+  }
+
+  return {
+    ...record,
+    documents: docs.map((d) =>
+      d.id === photoDoc.id ? { ...d, dataUrl: localDataUrl } : d
+    ),
+  };
+}
+
 export async function trackApplicationApi(
   code: string,
   phone: string
@@ -453,13 +490,14 @@ export async function trackApplicationApi(
           error?: string;
         };
         if (res.ok && data.application) {
-          return cloudMatch
+          const merged = cloudMatch
             ? {
                 ...data.application,
                 status: cloudMatch.status,
                 hrNote: cloudMatch.hrNote ?? data.application.hrNote,
               }
             : data.application;
+          return await hydratePhotoDocumentFromLocal(merged);
         }
         if (!cloudMatch && res.status !== 404) {
           throw new Error(data.error || 'ไม่พบข้อมูลใบสมัครที่ตรงกัน');
@@ -477,7 +515,7 @@ export async function trackApplicationApi(
   }
 
   if (cloudMatch) {
-    return cloudMatch;
+    return await hydratePhotoDocumentFromLocal(cloudMatch);
   }
 
   const local = readLocalRecords();
@@ -488,7 +526,7 @@ export async function trackApplicationApi(
   );
 
   if (localMatch) {
-    return localMatch;
+    return await hydratePhotoDocumentFromLocal(localMatch);
   }
 
   throw new Error('ไม่พบข้อมูลใบสมัครที่ตรงกับเลขที่ใบสมัครและเบอร์โทรศัพท์นี้');

@@ -166,6 +166,9 @@ declare
   v_clean_code text := upper(trim(coalesce(p_code, '')));
   v_clean_phone text := regexp_replace(coalesce(p_phone, ''), '[\s-]', '', 'g');
   v_row public.nurse_applications%rowtype;
+  v_payload jsonb;
+  v_photo_data_url text;
+  v_docs jsonb;
 begin
   if v_clean_code = '' or v_clean_phone = '' then
     return null;
@@ -181,7 +184,33 @@ begin
     return null;
   end if;
 
-  return v_row.payload || jsonb_build_object(
+  v_payload := v_row.payload;
+
+  select f.data_url into v_photo_data_url
+  from public.nurse_application_files f
+  where f.application_id = v_row.application_id
+    and f.slot_key = 'photo'
+  order by f.created_at desc
+  limit 1;
+
+  if v_photo_data_url is not null and jsonb_typeof(v_payload->'documents') = 'array' then
+    select coalesce(
+      jsonb_agg(
+        case
+          when doc->>'slotKey' = 'photo' and coalesce(doc->>'dataUrl', '') = '' then
+            doc || jsonb_build_object('dataUrl', v_photo_data_url)
+          else doc
+        end
+      ),
+      '[]'::jsonb
+    )
+    into v_docs
+    from jsonb_array_elements(v_payload->'documents') as doc;
+
+    v_payload := jsonb_set(v_payload, '{documents}', v_docs, true);
+  end if;
+
+  return v_payload || jsonb_build_object(
     'applicationId', v_row.application_id,
     'status', v_row.status,
     'submittedAt', v_row.submitted_at,

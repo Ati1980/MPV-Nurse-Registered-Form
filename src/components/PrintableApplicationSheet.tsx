@@ -1,4 +1,6 @@
+import { useEffect, useState } from 'react';
 import type { ApplicationFormData } from '../types/application.ts';
+import { resolveApplicationFileApi } from '../utils/apiClient.ts';
 import { formatBytes, formatThaiDateTime } from '../utils/applicationHelpers.ts';
 
 interface PrintableApplicationSheetProps {
@@ -14,8 +16,70 @@ export function PrintableApplicationSheet({
 }: PrintableApplicationSheetProps) {
   const { personalInfo, workExperiences, educationBackground, nursingQualification } = data;
 
-  const photoDoc = data.documents.find((d) => d.slotKey === 'photo');
-  const photoSrc = photoDoc?.dataUrl || photoDoc?.fileUrl;
+  const photoDoc = (data.documents || []).find((d) => d.slotKey === 'photo');
+  const [resolvedPhotoUrl, setResolvedPhotoUrl] = useState<string | null>(() =>
+    photoDoc?.dataUrl && photoDoc.dataUrl.startsWith('data:') ? photoDoc.dataUrl : null
+  );
+  const [photoLoadError, setPhotoLoadError] = useState(false);
+
+  const photoDocId = photoDoc?.id ?? '';
+  const photoDocDataUrl = photoDoc?.dataUrl ?? '';
+  const photoDocFileUrl = photoDoc?.fileUrl ?? '';
+  const photoDocMimeType = photoDoc?.mimeType ?? 'image/jpeg';
+
+  useEffect(() => {
+    let cancelled = false;
+    let createdObjectUrl: string | null = null;
+    setPhotoLoadError(false);
+
+    if (!photoDocId) {
+      setResolvedPhotoUrl(null);
+      return;
+    }
+
+    if (photoDocDataUrl.startsWith('data:')) {
+      setResolvedPhotoUrl(photoDocDataUrl);
+      return;
+    }
+
+    if (applicationId) {
+      setResolvedPhotoUrl(null);
+      void resolveApplicationFileApi(applicationId, {
+        id: photoDocId,
+        slotKey: 'photo',
+        slotLabel: '3. รูปถ่ายหน้าตรง (1 หรือ 2 นิ้ว)',
+        fileName: 'photo',
+        mimeType: photoDocMimeType,
+        sizeBytes: 0,
+        uploadedAt: '',
+        fileUrl: photoDocFileUrl || undefined,
+      }).then((res) => {
+        if (cancelled) {
+          if (res?.objectUrl) {
+            URL.revokeObjectURL(res.objectUrl);
+          }
+          return;
+        }
+        if (res?.objectUrl) {
+          createdObjectUrl = res.objectUrl;
+          setResolvedPhotoUrl(res.objectUrl);
+        } else {
+          setResolvedPhotoUrl(null);
+        }
+      });
+
+      return () => {
+        cancelled = true;
+        if (createdObjectUrl) {
+          URL.revokeObjectURL(createdObjectUrl);
+        }
+      };
+    }
+
+    setResolvedPhotoUrl(photoDocFileUrl || null);
+  }, [applicationId, photoDocId, photoDocDataUrl, photoDocFileUrl, photoDocMimeType]);
+
+  const photoSrc = !photoLoadError ? resolvedPhotoUrl : null;
 
   const filledWorkRows = workExperiences.filter(
     (w) => w.company.trim() || w.position.trim() || w.fromMonthYear.trim()
@@ -70,6 +134,7 @@ export function PrintableApplicationSheet({
               src={photoSrc}
               alt="รูปถ่ายผู้สมัคร"
               referrerPolicy="no-referrer"
+              onError={() => setPhotoLoadError(true)}
               className="h-full w-full object-cover"
             />
           ) : (

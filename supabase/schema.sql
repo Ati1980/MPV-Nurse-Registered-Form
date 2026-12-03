@@ -81,6 +81,7 @@ returns jsonb
 language plpgsql
 security definer
 set search_path = public
+set statement_timeout = '60s'
 as $$
 declare
   v_clean_id text := trim(coalesce(p_application_id, ''));
@@ -161,6 +162,7 @@ returns jsonb
 language plpgsql
 security definer
 set search_path = public
+set statement_timeout = '60s'
 as $$
 declare
   v_clean_code text := upper(trim(coalesce(p_code, '')));
@@ -225,6 +227,7 @@ returns jsonb
 language plpgsql
 security definer
 set search_path = public
+set statement_timeout = '60s'
 as $$
 declare
   v_result jsonb;
@@ -336,6 +339,7 @@ returns jsonb
 language plpgsql
 security definer
 set search_path = public
+set statement_timeout = '60s'
 as $$
 declare
   v_file public.nurse_application_files%rowtype;
@@ -379,6 +383,7 @@ returns boolean
 language plpgsql
 security definer
 set search_path = public
+set statement_timeout = '60s'
 as $$
 begin
   if not public.hr_verify_pin(p_pin) then

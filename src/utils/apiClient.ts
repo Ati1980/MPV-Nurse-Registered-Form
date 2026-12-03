@@ -275,6 +275,133 @@ async function resolveFileDataUrlsForSync(
   return files;
 }
 
+const PENDING_SUBMIT_KEY = 'mpv_pending_submit_app_id_v1';
+
+function getOrCreatePendingApplicationId(
+  serverAppId: string | undefined,
+  mobileNumber: string
+): { applicationId: string; submittedAt: string } {
+  if (serverAppId) {
+    return { applicationId: serverAppId, submittedAt: new Date().toISOString() };
+  }
+  const cleanPhone = mobileNumber.replace(/[\s-]/g, '');
+  try {
+    const raw = sessionStorage.getItem(PENDING_SUBMIT_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as {
+        applicationId?: string;
+        submittedAt?: string;
+        phone?: string;
+        createdAt?: number;
+      };
+      if (
+        parsed?.applicationId &&
+        parsed.submittedAt &&
+        parsed.phone === cleanPhone &&
+        parsed.createdAt &&
+        Date.now() - parsed.createdAt < 30 * 60 * 1000
+      ) {
+        return {
+          applicationId: parsed.applicationId,
+          submittedAt: parsed.submittedAt,
+        };
+      }
+    }
+  } catch {
+    // Ignore storage error
+  }
+
+  const nextId = `MPV-2570-${Date.now().toString(36).toUpperCase()}-${Math.random()
+    .toString(36)
+    .substring(2, 5)
+    .toUpperCase()}`;
+  const submittedAt = new Date().toISOString();
+  try {
+    sessionStorage.setItem(
+      PENDING_SUBMIT_KEY,
+      JSON.stringify({
+        applicationId: nextId,
+        submittedAt,
+        phone: cleanPhone,
+        createdAt: Date.now(),
+      })
+    );
+  } catch {
+    // Ignore storage error
+  }
+  return { applicationId: nextId, submittedAt };
+}
+
+function clearPendingApplicationId(): void {
+  try {
+    sessionStorage.removeItem(PENDING_SUBMIT_KEY);
+  } catch {
+    // Ignore storage error
+  }
+}
+
+async function syncApplicationPayloadAndFilesToSupabase(
+  cleanPayload: ReturnType<typeof buildSanitizedCloudPayload>,
+  filesPayload: Awaited<ReturnType<typeof resolveFileDataUrlsForSync>>
+): Promise<void> {
+  if (!supabase) return;
+
+  // Step 1: Save application metadata first (tiny JSON, finishes in milliseconds)
+  const { error: metaError } = await supabase.rpc('submit_nurse_application', {
+    p_application_id: cleanPayload.applicationId,
+    p_mobile_number: cleanPayload.personalInfo.mobileNumber,
+    p_status: cleanPayload.status,
+    p_submitted_at: cleanPayload.submittedAt,
+    p_payload: cleanPayload,
+    p_files: [],
+  });
+
+  if (metaError) {
+    throw new Error(metaError.message || 'ไม่สามารถบันทึกข้อมูลใบสมัครได้');
+  }
+
+  // Step 2: Upload each file one by one so large PDFs/images never exceed DB statement timeout
+  for (const fileItem of filesPayload) {
+    let lastError: { message?: string } | null = null;
+
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const { error: fileError } = await supabase.rpc('submit_nurse_application', {
+        p_application_id: cleanPayload.applicationId,
+        p_mobile_number: cleanPayload.personalInfo.mobileNumber,
+        p_status: cleanPayload.status,
+        p_submitted_at: cleanPayload.submittedAt,
+        p_payload: cleanPayload,
+        p_files: [fileItem],
+      });
+
+      if (!fileError) {
+        lastError = null;
+        break;
+      }
+
+      lastError = fileError;
+      const isTimeoutOrTransient =
+        fileError.message?.toLowerCase().includes('timeout') ||
+        fileError.message?.toLowerCase().includes('fetch') ||
+        fileError.message?.toLowerCase().includes('network');
+      if (!isTimeoutOrTransient) {
+        break;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 400));
+    }
+
+    if (lastError) {
+      const msg = lastError.message || 'อัปโหลดไฟล์ไม่สำเร็จ';
+      if (msg.toLowerCase().includes('statement timeout')) {
+        throw new Error(
+          `ไฟล์ "${fileItem.fileName}" ใช้เวลาอัปโหลดเกินกำหนด (statement timeout) — กรุณาลองกดส่งอีกครั้ง หรือลดขนาดไฟล์ PDF ก่อนอัปโหลด`
+        );
+      }
+      throw new Error(`ไฟล์ "${fileItem.fileName}": ${msg}`);
+    }
+  }
+}
+
 export async function submitApplicationApi(
   formData: ApplicationFormData
 ): Promise<SubmittedApplicationRecord> {
@@ -313,13 +440,12 @@ export async function submitApplicationApi(
   }
 
   const existing = readLocalRecords();
-  const applicationId =
-    serverRecord?.applicationId ||
-    `MPV-2570-${Date.now().toString(36).toUpperCase()}-${Math.random()
-      .toString(36)
-      .substring(2, 5)
-      .toUpperCase()}`;
-  const submittedAt = serverRecord?.submittedAt || new Date().toISOString();
+  const pendingIdentity = getOrCreatePendingApplicationId(
+    serverRecord?.applicationId,
+    formData.personalInfo.mobileNumber
+  );
+  const applicationId = serverRecord?.applicationId || pendingIdentity.applicationId;
+  const submittedAt = serverRecord?.submittedAt || pendingIdentity.submittedAt;
 
   const record: SubmittedApplicationRecord = serverRecord ?? {
     ...formData,
@@ -334,19 +460,15 @@ export async function submitApplicationApi(
     const cleanPayload = buildSanitizedCloudPayload(record);
     const filesPayload = await resolveFileDataUrlsForSync(record, sourceDocsById);
 
-    const { error } = await supabase.rpc('submit_nurse_application', {
-      p_application_id: cleanPayload.applicationId,
-      p_mobile_number: cleanPayload.personalInfo.mobileNumber,
-      p_status: cleanPayload.status,
-      p_submitted_at: cleanPayload.submittedAt,
-      p_payload: cleanPayload,
-      p_files: filesPayload,
-    });
-
-    if (error) {
-      throw new Error(`ไม่สามารถบันทึกใบสมัครไปยัง Supabase ได้: ${error.message}`);
+    try {
+      await syncApplicationPayloadAndFilesToSupabase(cleanPayload, filesPayload);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'เกิดข้อผิดพลาดที่ไม่ทราบสาเหตุ';
+      throw new Error(`ไม่สามารถบันทึกใบสมัครไปยัง Supabase ได้: ${msg}`);
     }
   }
+
+  clearPendingApplicationId();
 
   const recordWithLocalData: SubmittedApplicationRecord = {
     ...record,
@@ -374,17 +496,11 @@ export async function syncLocalApplicationToCloudApi(
   const cleanPayload = buildSanitizedCloudPayload(record);
   const filesPayload = await resolveFileDataUrlsForSync(record, sourceDocsById);
 
-  const { error } = await supabase.rpc('submit_nurse_application', {
-    p_application_id: cleanPayload.applicationId,
-    p_mobile_number: cleanPayload.personalInfo.mobileNumber,
-    p_status: cleanPayload.status,
-    p_submitted_at: cleanPayload.submittedAt,
-    p_payload: cleanPayload,
-    p_files: filesPayload,
-  });
-
-  if (error) {
-    throw new Error(error.message || 'ไม่สามารถซิงค์ข้อมูลขึ้น Supabase ได้');
+  try {
+    await syncApplicationPayloadAndFilesToSupabase(cleanPayload, filesPayload);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'ไม่สามารถซิงค์ข้อมูลขึ้น Supabase ได้';
+    throw new Error(msg);
   }
 }
 

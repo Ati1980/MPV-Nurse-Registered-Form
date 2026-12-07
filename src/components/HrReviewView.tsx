@@ -8,6 +8,7 @@ import {
   ExternalLink,
   Eye,
   FileText,
+  FolderDown,
   Loader2,
   LogOut,
   Printer,
@@ -44,6 +45,10 @@ import {
   formatThaiDateTime,
   getApplicationStatusStyle,
 } from '../utils/applicationHelpers.ts';
+import {
+  downloadApplicationAndAttachmentsZip,
+  downloadSingleAttachmentFile,
+} from '../utils/applicationExport.ts';
 import { renderPdfBlobToImageUrls } from '../utils/pdfRenderHelper.ts';
 import { ContractPrintModal } from './ContractPrintModal.tsx';
 import { PrintableApplicationSheet } from './PrintableApplicationSheet.tsx';
@@ -83,6 +88,10 @@ export function HrReviewView({ onLogout }: HrReviewViewProps) {
   const [deletedBackups, setDeletedBackups] = useState<DeletedApplicationBackup[]>([]);
   const [restoreModalOpen, setRestoreModalOpen] = useState(false);
   const [restoringId, setRestoringId] = useState<string | null>(null);
+
+  const [downloadingZip, setDownloadingZip] = useState(false);
+  const [downloadingDocId, setDownloadingDocId] = useState<string | null>(null);
+  const [downloadNotice, setDownloadNotice] = useState<string | null>(null);
 
   const [previewState, setPreviewState] = useState<{
     doc: UploadedDocumentItem;
@@ -456,6 +465,40 @@ export function HrReviewView({ onLogout }: HrReviewViewProps) {
     setDeletedBackups((prev) => prev.filter((b) => b.applicationId !== applicationId));
   };
 
+  const handleDownloadAllZip = async () => {
+    if (!selectedApp || downloadingZip) return;
+    setDownloadingZip(true);
+    setDownloadNotice(null);
+    try {
+      const summary = await downloadApplicationAndAttachmentsZip(selectedApp);
+      if (summary.missingNames.length > 0) {
+        setDownloadNotice(
+          `ดาวน์โหลดใบสมัครและไฟล์แนบแล้ว ${summary.includedFiles}/${summary.totalFiles} ไฟล์ (ไม่พบต้นฉบับ: ${summary.missingNames.join(', ')})`
+        );
+      }
+    } catch {
+      setDownloadNotice('ไม่สามารถดาวน์โหลดไฟล์รวม (.zip) ได้ กรุณาลองใหม่อีกครั้ง');
+    } finally {
+      setDownloadingZip(false);
+    }
+  };
+
+  const handleDownloadSingleDoc = async (appId: string, docItem: UploadedDocumentItem) => {
+    if (downloadingDocId) return;
+    setDownloadingDocId(docItem.id);
+    setDownloadNotice(null);
+    try {
+      const ok = await downloadSingleAttachmentFile(appId, docItem);
+      if (!ok) {
+        setDownloadNotice(`ไม่พบไฟล์ต้นฉบับ "${docItem.fileName}" สำหรับดาวน์โหลด`);
+      }
+    } catch {
+      setDownloadNotice(`ไม่สามารถดาวน์โหลดไฟล์ "${docItem.fileName}" ได้`);
+    } finally {
+      setDownloadingDocId(null);
+    }
+  };
+
   const handleUpdateStatus = async (status: ApplicationStatus) => {
     if (!selectedApp) return;
     setSavingStatus(true);
@@ -690,7 +733,7 @@ export function HrReviewView({ onLogout }: HrReviewViewProps) {
                         <button
                           type="button"
                           onClick={() => setContractModalOpen(true)}
-                          className="btn-lift inline-flex min-h-[40px] items-center gap-2 rounded-xl border border-teal-700/25 bg-teal-50 px-4 py-2 text-xs font-semibold text-teal-900 hover:bg-teal-100 cursor-pointer"
+                          className="btn-lift inline-flex min-h-[40px] items-center gap-2 rounded-xl border border-teal-700/25 bg-teal-50 px-3.5 py-2 text-xs font-semibold text-teal-900 hover:bg-teal-100 cursor-pointer"
                         >
                           <ScrollText className="h-4 w-4 text-teal-800" />
                           <span>พิมพ์สัญญา</span>
@@ -699,13 +742,43 @@ export function HrReviewView({ onLogout }: HrReviewViewProps) {
                         <button
                           type="button"
                           onClick={() => window.print()}
-                          className="btn-lift inline-flex min-h-[40px] items-center gap-2 rounded-xl border border-teal-900/15 bg-white px-4 py-2 text-xs font-semibold text-teal-950 hover:bg-teal-50 cursor-pointer"
+                          className="btn-lift inline-flex min-h-[40px] items-center gap-2 rounded-xl border border-teal-900/15 bg-white px-3.5 py-2 text-xs font-semibold text-teal-950 hover:bg-teal-50 cursor-pointer"
                         >
                           <Printer className="h-4 w-4" />
                           <span>พิมพ์ใบสมัคร</span>
                         </button>
+
+                        <button
+                          type="button"
+                          disabled={downloadingZip}
+                          onClick={() => void handleDownloadAllZip()}
+                          className="btn-lift inline-flex min-h-[40px] items-center gap-2 rounded-xl bg-teal-800 px-3.5 py-2 text-xs font-semibold text-white shadow-sm hover:bg-teal-900 disabled:opacity-60 cursor-pointer"
+                        >
+                          {downloadingZip ? (
+                            <Loader2 className="h-4 w-4 animate-spin" />
+                          ) : (
+                            <FolderDown className="h-4 w-4" />
+                          )}
+                          <span>
+                            {downloadingZip ? 'กำลังบีบอัดไฟล์...' : 'ดาวน์โหลดใบสมัคร + ไฟล์แนบ'}
+                          </span>
+                        </button>
                       </div>
                     </div>
+
+                    {downloadNotice && (
+                      <div className="mt-3 flex items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                        <span>{downloadNotice}</span>
+                        <button
+                          type="button"
+                          onClick={() => setDownloadNotice(null)}
+                          className="rounded-lg p-0.5 text-amber-800 hover:bg-amber-100 cursor-pointer"
+                          aria-label="ปิดการแจ้งเตือนดาวน์โหลด"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    )}
 
                     <div className="mt-4">
                       <label htmlFor="hrNoteInput" className="block text-xs font-semibold text-teal-950">
@@ -748,29 +821,56 @@ export function HrReviewView({ onLogout }: HrReviewViewProps) {
 
                     {/* Uploaded Document Files */}
                     <div className="mt-5 border-t border-teal-900/10 pt-4">
-                      <h3 className="text-xs font-semibold text-teal-950">
-                        เอกสารแนบที่อัปโหลดเข้าระบบ ({selectedApp.documents.length} ไฟล์)
-                      </h3>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <h3 className="text-xs font-semibold text-teal-950">
+                          เอกสารแนบที่อัปโหลดเข้าระบบ ({selectedApp.documents.length} ไฟล์)
+                        </h3>
+                        <span className="text-[11px] text-teal-900/65">
+                          คลิกชื่อไฟล์เพื่อดูตัวอย่าง หรือกดไอคอนดาวน์โหลด
+                        </span>
+                      </div>
                       <div className="mt-2.5 grid grid-cols-1 gap-2 sm:grid-cols-2">
-                        {selectedApp.documents.map((doc) => (
-                          <button
-                            key={doc.id}
-                            type="button"
-                            onClick={() => void handleOpenAttachment(selectedApp.applicationId, doc)}
-                            className="flex w-full items-center justify-between gap-2 rounded-xl border border-teal-900/10 bg-white px-3 py-2 text-left text-xs transition-colors hover:border-teal-700/40 hover:bg-teal-50/40 cursor-pointer"
-                          >
-                            <div className="flex min-w-0 items-center gap-2">
-                              <FileText className="h-4 w-4 shrink-0 text-teal-700" />
-                              <div className="min-w-0">
-                                <p className="truncate font-semibold text-teal-950">{doc.fileName}</p>
-                                <p className="truncate text-[11px] text-teal-900/65">
-                                  {doc.slotLabel} · {formatBytes(doc.sizeBytes)}
-                                </p>
-                              </div>
+                        {selectedApp.documents.map((doc) => {
+                          const isDownloadingThis = downloadingDocId === doc.id;
+                          return (
+                            <div
+                              key={doc.id}
+                              className="flex w-full items-center justify-between gap-2 rounded-xl border border-teal-900/10 bg-white px-3 py-2 text-xs transition-colors hover:border-teal-700/40 hover:bg-teal-50/40"
+                            >
+                              <button
+                                type="button"
+                                onClick={() => void handleOpenAttachment(selectedApp.applicationId, doc)}
+                                className="flex min-w-0 flex-1 items-center gap-2 text-left cursor-pointer"
+                              >
+                                <FileText className="h-4 w-4 shrink-0 text-teal-700" />
+                                <div className="min-w-0 flex-1">
+                                  <p className="truncate font-semibold text-teal-950">{doc.fileName}</p>
+                                  <p className="truncate text-[11px] text-teal-900/65">
+                                    {doc.slotLabel} · {formatBytes(doc.sizeBytes)}
+                                  </p>
+                                </div>
+                                <Eye className="h-4 w-4 shrink-0 text-teal-700" />
+                              </button>
+
+                              <button
+                                type="button"
+                                disabled={Boolean(downloadingDocId)}
+                                onClick={() =>
+                                  void handleDownloadSingleDoc(selectedApp.applicationId, doc)
+                                }
+                                title={`ดาวน์โหลด ${doc.fileName}`}
+                                aria-label={`ดาวน์โหลด ${doc.fileName}`}
+                                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-teal-900/12 bg-teal-50/70 text-teal-800 transition-colors hover:bg-teal-800 hover:text-white disabled:opacity-50 cursor-pointer"
+                              >
+                                {isDownloadingThis ? (
+                                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                ) : (
+                                  <Download className="h-3.5 w-3.5" />
+                                )}
+                              </button>
                             </div>
-                            <Eye className="h-4 w-4 shrink-0 text-teal-700" />
-                          </button>
-                        ))}
+                          );
+                        })}
                       </div>
                     </div>
                   </div>

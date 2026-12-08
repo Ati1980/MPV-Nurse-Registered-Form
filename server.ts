@@ -242,7 +242,7 @@ async function startServer(): Promise<void> {
       'ได้รับใบสมัครแล้ว',
       'อยู่ระหว่างตรวจสอบเอกสาร',
       'ผ่านการคัดกรองเบื้องต้น',
-      'นัดหมายสัมภาษณ์',
+      'นัดหมายทำสัญญาจ้าง',
     ];
 
     if (!status || !allowedStatuses.includes(status)) {

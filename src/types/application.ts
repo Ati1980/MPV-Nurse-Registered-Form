@@ -108,7 +108,7 @@ export type ApplicationStatus =
   | 'ได้รับใบสมัครแล้ว'
   | 'อยู่ระหว่างตรวจสอบเอกสาร'
   | 'ผ่านการคัดกรองเบื้องต้น'
-  | 'นัดหมายสัมภาษณ์';
+  | 'นัดหมายทำสัญญาจ้าง';
 
 export interface SubmittedApplicationRecord extends ApplicationFormData {
   applicationId: string;

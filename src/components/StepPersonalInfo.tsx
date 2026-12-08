@@ -30,6 +30,7 @@ export function StepPersonalInfo({
   onChange,
 }: StepPersonalInfoProps) {
   const [fieldHint, setFieldHint] = useState<{ field: string; message: string } | null>(null);
+  const [idCardBlurred, setIdCardBlurred] = useState(false);
 
   const updateField = <K extends keyof PersonalInformation>(
     key: K,
@@ -49,11 +50,20 @@ export function StepPersonalInfo({
       }
       nextValue = sanitized as PersonalInformation[K];
     } else if (DIGITS_ONLY_FIELDS.has(key) && typeof value === 'string') {
-      const sanitized = sanitizeDigitsOnly(value);
-      if (sanitized !== value) {
+      const digitsOnly = sanitizeDigitsOnly(value);
+      const isIdCard = key === 'idCardOrPassport';
+      const sanitized = isIdCard ? digitsOnly.slice(0, 13) : digitsOnly;
+      if (digitsOnly !== value) {
         setFieldHint({
           field: String(key),
-          message: 'กรุณากรอกเป็นตัวเลขเท่านั้น (0-9)',
+          message: isIdCard
+            ? 'กรุณากรอกเป็นตัวเลข 13 หลักเท่านั้น (0-9)'
+            : 'กรุณากรอกเป็นตัวเลขเท่านั้น (0-9)',
+        });
+      } else if (isIdCard && digitsOnly.length > 13) {
+        setFieldHint({
+          field: String(key),
+          message: 'กรอกได้สูงสุด 13 หลักเท่านั้น',
         });
       } else if (fieldHint?.field === String(key)) {
         setFieldHint(null);
@@ -269,20 +279,60 @@ export function StepPersonalInfo({
         </div>
 
         <div>
-          <label htmlFor="idCardOrPassport" className="block text-sm font-semibold text-teal-950">
-            เลขที่บัตรประชาชน (ID Card No. / Passport) <span className="text-rose-600">*</span>
+          <label htmlFor="idCardOrPassport" className="flex flex-wrap items-center justify-between gap-1 text-sm font-semibold text-teal-950">
+            <span>
+              เลขที่บัตรประชาชน (ID Card No. / Passport) <span className="text-rose-600">*</span>
+            </span>
+            <span
+              className={`font-mono text-xs tabular-nums ${
+                personalInfo.idCardOrPassport.length === 13
+                  ? 'text-emerald-700'
+                  : personalInfo.idCardOrPassport.length > 0
+                  ? 'text-amber-700'
+                  : 'text-teal-900/55'
+              }`}
+            >
+              {personalInfo.idCardOrPassport.length}/13 หลัก
+            </span>
           </label>
           <input
             id="idCardOrPassport"
             type="text"
             inputMode="numeric"
-            pattern="[0-9]*"
+            pattern="[0-9]{13}"
+            minLength={13}
+            maxLength={13}
             value={personalInfo.idCardOrPassport}
-            onChange={(e) => updateField('idCardOrPassport', e.target.value)}
+            onChange={(e) => {
+              if (idCardBlurred) setIdCardBlurred(false);
+              updateField('idCardOrPassport', e.target.value);
+            }}
+            onBlur={() => setIdCardBlurred(true)}
+            onKeyDown={(e) => {
+              if (e.ctrlKey || e.metaKey || e.altKey) return;
+              if (
+                e.key.length === 1 &&
+                !/^[0-9]$/.test(e.key)
+              ) {
+                e.preventDefault();
+                setFieldHint({
+                  field: 'idCardOrPassport',
+                  message: 'กรุณากรอกเป็นตัวเลข 13 หลักเท่านั้น (0-9)',
+                });
+              }
+            }}
             placeholder="เลขประจำตัวประชาชน 13 หลัก หรือ Passport"
             className="glass-input mt-1.5 w-full min-h-[44px] rounded-xl px-3.5 py-2.5 text-sm text-teal-950 font-mono tabular-nums placeholder:font-sans placeholder:text-teal-900/40"
           />
           {renderFieldHint('idCardOrPassport')}
+          {!errors['personalInfo.idCardOrPassport'] &&
+            idCardBlurred &&
+            personalInfo.idCardOrPassport.length > 0 &&
+            personalInfo.idCardOrPassport.length !== 13 && (
+              <p className="animate-fade-slide-down mt-1.5 text-xs font-medium text-rose-700">
+                กรุณากรอกตัวเลขให้ครบ 13 หลัก (ปัจจุบันกรอกแล้ว {personalInfo.idCardOrPassport.length} หลัก)
+              </p>
+            )}
           {renderError('personalInfo.idCardOrPassport')}
         </div>
 

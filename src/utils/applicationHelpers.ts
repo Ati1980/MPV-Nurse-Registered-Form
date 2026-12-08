@@ -288,11 +288,9 @@ export function validateStep1Personal(data: ApplicationFormData): ValidationErro
 
   const cleanId = p.idCardOrPassport.trim();
   if (!cleanId) {
-    errors['personalInfo.idCardOrPassport'] = 'กรุณากรอกเลขที่บัตรประชาชนหรือหนังสือเดินทาง';
-  } else if (!isDigitsOnlyValid(cleanId)) {
-    errors['personalInfo.idCardOrPassport'] = 'กรุณากรอกเป็นตัวเลขเท่านั้น (0-9)';
-  } else if (cleanId.length < 6) {
-    errors['personalInfo.idCardOrPassport'] = 'เลขที่บัตรประชาชนไม่สมบูรณ์';
+    errors['personalInfo.idCardOrPassport'] = 'กรุณากรอกเลขที่บัตรประชาชน 13 หลัก';
+  } else if (!isDigitsOnlyValid(cleanId) || cleanId.length !== 13) {
+    errors['personalInfo.idCardOrPassport'] = 'กรุณากรอกเป็นตัวเลข 13 หลักเท่านั้น';
   }
 
   if (!(p.currentWorkplace || '').trim()) {
@@ -477,6 +475,18 @@ const STATUS_STYLE_MAP: Record<string, StatusStyleSpec> = {
     activeBtn: 'border border-emerald-700 bg-emerald-600 text-white shadow-sm ring-2 ring-emerald-300/70',
     inactiveBtn: 'border border-emerald-300/90 bg-emerald-50/95 text-emerald-950 hover:bg-emerald-100',
   },
+  นัดหมายทำสัญญาจ้าง: {
+    badge: 'border border-violet-300 bg-violet-100 text-violet-950',
+    dot: 'bg-violet-600',
+    activeBtn: 'border border-violet-700 bg-violet-600 text-white shadow-sm ring-2 ring-violet-300/70',
+    inactiveBtn: 'border border-violet-300/90 bg-violet-50/95 text-violet-950 hover:bg-violet-100',
+  },
+  นัดหมายเซ็นต์สัญญา: {
+    badge: 'border border-violet-300 bg-violet-100 text-violet-950',
+    dot: 'bg-violet-600',
+    activeBtn: 'border border-violet-700 bg-violet-600 text-white shadow-sm ring-2 ring-violet-300/70',
+    inactiveBtn: 'border border-violet-300/90 bg-violet-50/95 text-violet-950 hover:bg-violet-100',
+  },
   นัดหมายสัมภาษณ์: {
     badge: 'border border-violet-300 bg-violet-100 text-violet-950',
     dot: 'bg-violet-600',
@@ -494,4 +504,21 @@ export function getApplicationStatusStyle(status: string): StatusStyleSpec {
       inactiveBtn: 'border border-teal-300 bg-white text-teal-950 hover:bg-teal-50',
     }
   );
+}
+
+export const RECRUITMENT_FLOW_STEPS = [
+  'ได้รับใบสมัครแล้ว',
+  'อยู่ระหว่างตรวจสอบเอกสาร',
+  'ผ่านการคัดกรองเบื้องต้น',
+  'นัดหมายทำสัญญาจ้าง',
+] as const;
+
+export function getRecruitmentFlowStepIndex(status: string): number {
+  if (status === 'นัดหมายเซ็นต์สัญญา' || status === 'นัดหมายสัมภาษณ์') {
+    return 3;
+  }
+  const idx = RECRUITMENT_FLOW_STEPS.indexOf(
+    status as (typeof RECRUITMENT_FLOW_STEPS)[number]
+  );
+  return idx >= 0 ? idx : 0;
 }

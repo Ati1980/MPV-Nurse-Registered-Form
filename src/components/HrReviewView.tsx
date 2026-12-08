@@ -3,10 +3,12 @@ import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
   ArchiveRestore,
+  Check,
   Cloud,
   Download,
   ExternalLink,
   Eye,
+  FileSpreadsheet,
   FileText,
   FolderDown,
   Loader2,
@@ -41,14 +43,17 @@ import {
   type DeletedApplicationBackup,
 } from '../utils/apiClient.ts';
 import {
+  RECRUITMENT_FLOW_STEPS,
   formatBytes,
   formatThaiDateTime,
   getApplicationStatusStyle,
+  getRecruitmentFlowStepIndex,
 } from '../utils/applicationHelpers.ts';
 import {
   downloadApplicationAndAttachmentsZip,
   downloadSingleAttachmentFile,
 } from '../utils/applicationExport.ts';
+import { exportApplicantsListToExcel } from '../utils/applicantsExcelExport.ts';
 import { renderPdfBlobToImageUrls } from '../utils/pdfRenderHelper.ts';
 import { ContractPrintModal } from './ContractPrintModal.tsx';
 import { PrintableApplicationSheet } from './PrintableApplicationSheet.tsx';
@@ -59,7 +64,7 @@ const STATUS_OPTIONS: ApplicationStatus[] = [
   'ได้รับใบสมัครแล้ว',
   'อยู่ระหว่างตรวจสอบเอกสาร',
   'ผ่านการคัดกรองเบื้องต้น',
-  'นัดหมายสัมภาษณ์',
+  'นัดหมายทำสัญญาจ้าง',
 ];
 
 interface HrReviewViewProps {
@@ -92,6 +97,7 @@ export function HrReviewView({ onLogout }: HrReviewViewProps) {
   const [downloadingZip, setDownloadingZip] = useState(false);
   const [downloadingDocId, setDownloadingDocId] = useState<string | null>(null);
   const [downloadNotice, setDownloadNotice] = useState<string | null>(null);
+  const [exportingExcel, setExportingExcel] = useState(false);
 
   const [previewState, setPreviewState] = useState<{
     doc: UploadedDocumentItem;
@@ -210,6 +216,23 @@ export function HrReviewView({ onLogout }: HrReviewViewProps) {
     );
   }, [localApplications, cloudApplications]);
 
+  const duplicateNameSet = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const app of applications) {
+      const normalized = (app.personalInfo.fullNameTh || '')
+        .trim()
+        .replace(/\s+/g, ' ')
+        .toLowerCase();
+      if (!normalized) continue;
+      counts.set(normalized, (counts.get(normalized) ?? 0) + 1);
+    }
+    const dups = new Set<string>();
+    for (const [name, count] of counts.entries()) {
+      if (count > 1) dups.add(name);
+    }
+    return dups;
+  }, [applications]);
+
   const lastSyncedNoteAppIdRef = useRef<string | null>(null);
 
   useEffect(() => {
@@ -250,6 +273,19 @@ export function HrReviewView({ onLogout }: HrReviewViewProps) {
 
   const selectedApp =
     applications.find((a) => a.applicationId === selectedId) ?? applications[0] ?? null;
+
+  const stageCounts = useMemo(() => {
+    const counts = [0, 0, 0, 0];
+    for (const app of applications) {
+      const idx = getRecruitmentFlowStepIndex(app.status);
+      counts[idx] += 1;
+    }
+    return counts;
+  }, [applications]);
+
+  const selectedStageIndex = selectedApp
+    ? getRecruitmentFlowStepIndex(selectedApp.status)
+    : -1;
 
   const handleSelectApp = (app: SubmittedApplicationRecord) => {
     setSelectedId(app.applicationId);
@@ -499,6 +535,19 @@ export function HrReviewView({ onLogout }: HrReviewViewProps) {
     }
   };
 
+  const handleExportApplicantsExcel = async () => {
+    if (applications.length === 0 || exportingExcel) return;
+    setExportingExcel(true);
+    setError(null);
+    try {
+      await exportApplicantsListToExcel(applications);
+    } catch {
+      setError('ไม่สามารถส่งออกรายชื่อผู้สมัครเป็นไฟล์ Excel ได้ กรุณาลองใหม่อีกครั้ง');
+    } finally {
+      setExportingExcel(false);
+    }
+  };
+
   const handleUpdateStatus = async (status: ApplicationStatus) => {
     if (!selectedApp) return;
     setSavingStatus(true);
@@ -540,8 +589,8 @@ export function HrReviewView({ onLogout }: HrReviewViewProps) {
   return (
     <div className="mx-auto max-w-6xl px-3.5 py-5 sm:px-6 sm:py-10">
       <div className="no-print glass-panel rounded-3xl p-4 sm:p-8">
-        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-teal-900/10 pb-5">
-          <div>
+        <div className="flex flex-col gap-4 border-b border-teal-900/10 pb-5 xl:flex-row xl:items-start xl:justify-between">
+          <div className="min-w-0 flex-1">
             <h1 className="font-display text-2xl font-bold text-teal-950">
               ระบบตรวจสอบใบสมัครสำหรับเจ้าหน้าที่ HR
             </h1>
@@ -549,6 +598,73 @@ export function HrReviewView({ onLogout }: HrReviewViewProps) {
               ตำแหน่งพยาบาลวิชาชีพ โรงงานน้ำตาลมิตรภูเวียง ประจำปี 2570 · จำนวนผู้สมัครทั้งหมด{' '}
               <span className="font-mono font-semibold tabular-nums">{applications.length}</span> ราย
             </p>
+
+            {/* 4-Stage Recruitment Flow Progress */}
+            <div className="mt-4 rounded-2xl border border-teal-900/10 bg-white/65 px-3.5 py-3 sm:px-4">
+              <div className="grid grid-cols-2 gap-3 md:grid-cols-4 md:gap-0">
+                {RECRUITMENT_FLOW_STEPS.map((stepLabel, idx) => {
+                  const isCompleted = selectedStageIndex > idx;
+                  const isCurrent = selectedStageIndex === idx;
+                  const stepStyle = getApplicationStatusStyle(stepLabel);
+                  const count = stageCounts[idx] ?? 0;
+
+                  return (
+                    <div
+                      key={stepLabel}
+                      className="relative flex items-start gap-2.5 md:flex-col md:items-center md:gap-1.5 md:px-2 md:text-center"
+                    >
+                      {/* Horizontal connector lines between steps on md+ */}
+                      {idx > 0 && (
+                        <span
+                          aria-hidden="true"
+                          className={`pointer-events-none absolute top-3.5 right-1/2 hidden h-0.5 w-1/2 md:block ${
+                            selectedStageIndex >= idx ? 'bg-teal-600' : 'bg-teal-900/15'
+                          }`}
+                        />
+                      )}
+                      {idx < RECRUITMENT_FLOW_STEPS.length - 1 && (
+                        <span
+                          aria-hidden="true"
+                          className={`pointer-events-none absolute top-3.5 left-1/2 hidden h-0.5 w-1/2 md:block ${
+                            selectedStageIndex > idx ? 'bg-teal-600' : 'bg-teal-900/15'
+                          }`}
+                        />
+                      )}
+
+                      {/* Step Node */}
+                      <span
+                        className={`relative z-10 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-bold tabular-nums transition-colors ${
+                          isCompleted
+                            ? 'bg-teal-700 text-white shadow-xs'
+                            : isCurrent
+                            ? `${stepStyle.dot} text-white ring-4 ring-teal-500/20 shadow-sm`
+                            : 'border border-teal-900/20 bg-white text-teal-900/65'
+                        }`}
+                      >
+                        {isCompleted ? <Check className="h-3.5 w-3.5" strokeWidth={2.5} /> : idx + 1}
+                      </span>
+
+                      <div className="min-w-0">
+                        <p
+                          className={`text-[11px] leading-snug sm:text-xs ${
+                            isCurrent
+                              ? 'font-bold text-teal-950'
+                              : isCompleted
+                              ? 'font-semibold text-teal-900'
+                              : 'font-medium text-teal-900/70'
+                          }`}
+                        >
+                          {stepLabel}
+                        </p>
+                        <p className="mt-0.5 font-mono text-[10px] font-semibold text-teal-800/80 tabular-nums">
+                          {count} ราย
+                        </p>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
@@ -571,6 +687,24 @@ export function HrReviewView({ onLogout }: HrReviewViewProps) {
                 </span>
               </button>
             )}
+
+            <button
+              type="button"
+              disabled={applications.length === 0 || exportingExcel}
+              onClick={() => void handleExportApplicantsExcel()}
+              title="ดาวน์โหลดรายชื่อและข้อมูลผู้สมัครทั้งหมดเป็นไฟล์ Excel"
+              className="btn-lift inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-emerald-700/25 bg-emerald-50/95 px-3 py-1.5 text-xs font-semibold text-emerald-900 hover:bg-emerald-100 disabled:opacity-50 cursor-pointer"
+            >
+              {exportingExcel ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-emerald-700" />
+              ) : (
+                <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-700" />
+              )}
+              <span>{exportingExcel ? 'กำลังสร้าง Excel...' : 'รายชื่อผู้สมัคร (Excel)'}</span>
+              <span className="inline-flex min-w-[18px] items-center justify-center rounded-md bg-emerald-700 px-1.5 py-0.2 text-[10px] font-bold text-white tabular-nums">
+                {applications.length}
+              </span>
+            </button>
 
             <button
               type="button"
@@ -652,58 +786,99 @@ export function HrReviewView({ onLogout }: HrReviewViewProps) {
           <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-12 lg:items-start">
             {/* Applicant List (Scrollable when many cards) */}
             <div className="lg:col-span-4">
-              <div className="custom-scrollbar max-h-[380px] space-y-2.5 overflow-y-auto overscroll-contain p-1 pr-2 lg:max-h-[540px]">
-                {applications.map((app) => {
+              <div className="custom-scrollbar max-h-[380px] space-y-2 overflow-y-auto overscroll-contain p-1 pr-2 lg:max-h-[540px]">
+                {applications.map((app, index) => {
                   const active = selectedApp?.applicationId === app.applicationId;
                   const statusStyle = getApplicationStatusStyle(app.status);
+                  const normalizedName = (app.personalInfo.fullNameTh || '')
+                    .trim()
+                    .replace(/\s+/g, ' ')
+                    .toLowerCase();
+                  const isDuplicate = Boolean(normalizedName && duplicateNameSet.has(normalizedName));
+
+                  const cardToneClass = isDuplicate
+                    ? active
+                      ? 'border-rose-600 bg-rose-100 shadow-sm ring-1 ring-rose-500/40'
+                      : 'border-rose-300 bg-rose-50/90 hover:bg-rose-100/80'
+                    : active
+                    ? 'border-teal-700 bg-white shadow-sm'
+                    : 'border-teal-900/10 bg-white/65 hover:bg-white/95';
+
                   return (
                     <div
                       key={app.applicationId}
-                      className={`interactive-card relative rounded-2xl border transition-colors ${
-                        active
-                          ? 'border-teal-700 bg-white shadow-sm'
-                          : 'border-teal-900/10 bg-white/60 hover:bg-white/90'
-                      }`}
+                      className={`interactive-card relative rounded-xl border transition-colors ${cardToneClass}`}
                     >
                       <button
                         type="button"
                         onClick={() => setDeleteTarget(app)}
                         title="ลบใบสมัครนี้ (สำรองข้อมูลอัตโนมัติ)"
                         aria-label={`ลบใบสมัคร ${app.applicationId}`}
-                        className="absolute top-3.5 left-3 z-10 inline-flex h-6 w-6 items-center justify-center rounded-lg border border-rose-200 bg-rose-50/95 text-rose-600 transition-colors hover:border-rose-500 hover:bg-rose-600 hover:text-white cursor-pointer"
+                        className="absolute top-2.5 left-2.5 z-10 inline-flex h-5 w-5 items-center justify-center rounded-md border border-rose-200 bg-rose-50/95 text-rose-600 transition-colors hover:border-rose-500 hover:bg-rose-600 hover:text-white cursor-pointer"
                       >
-                        <X className="h-3.5 w-3.5" />
+                        <X className="h-3 w-3" />
                       </button>
 
                       <button
                         type="button"
                         onClick={() => handleSelectApp(app)}
-                        className="w-full rounded-2xl p-4 pl-11 text-left cursor-pointer"
+                        className="w-full rounded-xl py-2.5 pr-3 pl-9 text-left cursor-pointer"
                       >
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <span className="font-mono text-xs font-semibold text-teal-800 tabular-nums">
-                            {app.applicationId}
-                          </span>
+                        {/* Row 1: Sequence + Application ID + Duplicate tag + Status */}
+                        <div className="flex items-center justify-between gap-1.5">
+                          <div className="flex min-w-0 items-center gap-1.5">
+                            <span
+                              className={`inline-flex h-5 min-w-[20px] shrink-0 items-center justify-center rounded-md px-1 font-mono text-[11px] font-bold tabular-nums ${
+                                isDuplicate
+                                  ? 'bg-rose-600 text-white'
+                                  : 'bg-teal-900/10 text-teal-950'
+                              }`}
+                            >
+                              {index + 1}
+                            </span>
+                            <span
+                              className={`truncate font-mono text-[11px] font-semibold tabular-nums ${
+                                isDuplicate ? 'text-rose-800' : 'text-teal-800'
+                              }`}
+                            >
+                              {app.applicationId}
+                            </span>
+                            {isDuplicate && (
+                              <span className="shrink-0 rounded bg-rose-600 px-1.5 py-0.2 text-[10px] font-bold text-white">
+                                ชื่อซ้ำ
+                              </span>
+                            )}
+                          </div>
                           <span
-                            className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-0.5 text-[11px] font-semibold ${statusStyle.badge}`}
+                            className={`inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-semibold ${statusStyle.badge}`}
                           >
                             <span className={`h-1.5 w-1.5 rounded-full ${statusStyle.dot}`} />
                             <span>{app.status}</span>
                           </span>
                         </div>
-                        <p className="font-display mt-1.5 text-base font-semibold text-teal-950">
-                          {app.personalInfo.title} {app.personalInfo.fullNameTh}
+
+                        {/* Row 2: Full Name + Nickname */}
+                        <p
+                          className={`font-display mt-1 truncate text-sm font-semibold leading-snug ${
+                            isDuplicate ? 'text-rose-950' : 'text-teal-950'
+                          }`}
+                        >
+                          {(app.personalInfo.title || '').replace(/\s*\([^)]*\)/g, '').trim()}{' '}
+                          {app.personalInfo.fullNameTh}
                           {app.personalInfo.nicknameTh ? ` (${app.personalInfo.nicknameTh})` : ''}
                         </p>
-                        <p className="mt-1 text-xs text-teal-900/75 tabular-nums">
+
+                        {/* Row 3: Phone + Workplace */}
+                        <p
+                          className={`mt-0.5 truncate text-[11px] tabular-nums ${
+                            isDuplicate ? 'text-rose-900/80' : 'text-teal-900/75'
+                          }`}
+                        >
                           โทร {app.personalInfo.mobileNumber}
-                          {app.personalInfo.lineId ? ` · Line: ${app.personalInfo.lineId}` : ''}
+                          {app.personalInfo.currentWorkplace
+                            ? ` · ${app.personalInfo.currentWorkplace}`
+                            : ''}
                         </p>
-                        {app.personalInfo.currentWorkplace && (
-                          <p className="mt-0.5 truncate text-xs text-teal-900/70">
-                            ที่ทำงาน: {app.personalInfo.currentWorkplace}
-                          </p>
-                        )}
                       </button>
                     </div>
                   );
@@ -722,7 +897,8 @@ export function HrReviewView({ onLogout }: HrReviewViewProps) {
                       <div>
                         <p className="text-xs text-teal-800">อัปเดตผลการพิจารณาใบสมัคร</p>
                         <h2 className="font-display text-lg font-semibold text-teal-950">
-                          {selectedApp.personalInfo.title} {selectedApp.personalInfo.fullNameTh}
+                          {(selectedApp.personalInfo.title || '').replace(/\s*\([^)]*\)/g, '').trim()}{' '}
+                          {selectedApp.personalInfo.fullNameTh}
                         </h2>
                         <p className="text-xs text-teal-900/70 tabular-nums">
                           ยื่นเมื่อ {formatThaiDateTime(selectedApp.submittedAt)}

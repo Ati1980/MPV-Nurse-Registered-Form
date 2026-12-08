@@ -103,7 +103,7 @@ function buildInitialContractFields(app: SubmittedApplicationRecord): ContractFi
     nightRateText: toThaiBahtText('1,000') || 'หนึ่งพันบาทถ้วน',
     payDay: '25',
     witness1: 'นางสาวพิรุณพร พุ่มไสว',
-    witness2: 'นางสาวสุพัตรา ติยะภา',
+    witness2: 'นางสาวอรพรรณ เลิศธำมรงค์',
   };
 }
 

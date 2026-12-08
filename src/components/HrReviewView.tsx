@@ -589,155 +589,157 @@ export function HrReviewView({ onLogout }: HrReviewViewProps) {
   return (
     <div className="mx-auto max-w-6xl px-3.5 py-5 sm:px-6 sm:py-10">
       <div className="no-print glass-panel rounded-3xl p-4 sm:p-8">
-        <div className="flex flex-col gap-4 border-b border-teal-900/10 pb-5 xl:flex-row xl:items-start xl:justify-between">
-          <div className="min-w-0 flex-1">
-            <h1 className="font-display text-2xl font-bold text-teal-950">
-              ระบบตรวจสอบใบสมัครสำหรับเจ้าหน้าที่ HR
-            </h1>
-            <p className="mt-1 text-sm text-teal-900/75">
-              ตำแหน่งพยาบาลวิชาชีพ โรงงานน้ำตาลมิตรภูเวียง ประจำปี 2570 · จำนวนผู้สมัครทั้งหมด{' '}
-              <span className="font-mono font-semibold tabular-nums">{applications.length}</span> ราย
-            </p>
+        <div className="space-y-4 border-b border-teal-900/10 pb-5">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <h1 className="font-display text-2xl font-bold text-teal-950">
+                ระบบตรวจสอบใบสมัครสำหรับเจ้าหน้าที่ HR
+              </h1>
+              <p className="mt-1 text-sm text-teal-900/75">
+                ตำแหน่งพยาบาลวิชาชีพ โรงงานน้ำตาลมิตรภูเวียง ประจำปี 2570 · จำนวนผู้สมัครทั้งหมด{' '}
+                <span className="font-mono font-semibold tabular-nums">{applications.length}</span> ราย
+              </p>
+            </div>
 
-            {/* 4-Stage Recruitment Flow Progress */}
-            <div className="mt-4 rounded-2xl border border-teal-900/10 bg-white/65 px-3.5 py-3 sm:px-4">
-              <div className="grid grid-cols-2 gap-3 md:grid-cols-4 md:gap-0">
-                {RECRUITMENT_FLOW_STEPS.map((stepLabel, idx) => {
-                  const isCompleted = selectedStageIndex > idx;
-                  const isCurrent = selectedStageIndex === idx;
-                  const stepStyle = getApplicationStatusStyle(stepLabel);
-                  const count = stageCounts[idx] ?? 0;
+            <div className="flex flex-wrap items-center gap-2.5">
+              {localOnlyApplications.length > 0 && (
+                <button
+                  type="button"
+                  disabled={syncingLocal}
+                  onClick={() => void handleSyncLocalToCloud()}
+                  className="btn-lift inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-sky-700/25 bg-sky-50 px-4 py-2 text-sm font-semibold text-sky-950 hover:bg-sky-100 disabled:opacity-60 cursor-pointer"
+                >
+                  {syncingLocal ? (
+                    <Loader2 className="h-4 w-4 animate-spin text-sky-800" />
+                  ) : (
+                    <Cloud className="h-4 w-4 text-sky-800" />
+                  )}
+                  <span>
+                    {syncingLocal
+                      ? 'กำลังซิงค์ขึ้น Supabase...'
+                      : `ซิงค์ข้อมูลขึ้น Supabase (${localOnlyApplications.length} รายการ)`}
+                  </span>
+                </button>
+              )}
 
-                  return (
-                    <div
-                      key={stepLabel}
-                      className="relative flex items-start gap-2.5 md:flex-col md:items-center md:gap-1.5 md:px-2 md:text-center"
-                    >
-                      {/* Horizontal connector lines between steps on md+ */}
-                      {idx > 0 && (
-                        <span
-                          aria-hidden="true"
-                          className={`pointer-events-none absolute top-3.5 right-1/2 hidden h-0.5 w-1/2 md:block ${
-                            selectedStageIndex >= idx ? 'bg-teal-600' : 'bg-teal-900/15'
-                          }`}
-                        />
-                      )}
-                      {idx < RECRUITMENT_FLOW_STEPS.length - 1 && (
-                        <span
-                          aria-hidden="true"
-                          className={`pointer-events-none absolute top-3.5 left-1/2 hidden h-0.5 w-1/2 md:block ${
-                            selectedStageIndex > idx ? 'bg-teal-600' : 'bg-teal-900/15'
-                          }`}
-                        />
-                      )}
+              <button
+                type="button"
+                disabled={applications.length === 0 || exportingExcel}
+                onClick={() => void handleExportApplicantsExcel()}
+                title="ดาวน์โหลดรายชื่อและข้อมูลผู้สมัครทั้งหมดเป็นไฟล์ Excel"
+                className="btn-lift inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-emerald-700/25 bg-emerald-50/95 px-3 py-1.5 text-xs font-semibold text-emerald-900 hover:bg-emerald-100 disabled:opacity-50 cursor-pointer"
+              >
+                {exportingExcel ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-emerald-700" />
+                ) : (
+                  <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-700" />
+                )}
+                <span>{exportingExcel ? 'กำลังสร้าง Excel...' : 'รายชื่อผู้สมัคร (Excel)'}</span>
+                <span className="inline-flex min-w-[18px] items-center justify-center rounded-md bg-emerald-700 px-1.5 py-0.5 text-[10px] font-bold text-white tabular-nums leading-none">
+                  {applications.length}
+                </span>
+              </button>
 
-                      {/* Step Node */}
-                      <span
-                        className={`relative z-10 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-bold tabular-nums transition-colors ${
-                          isCompleted
-                            ? 'bg-teal-700 text-white shadow-xs'
-                            : isCurrent
-                            ? `${stepStyle.dot} text-white ring-4 ring-teal-500/20 shadow-sm`
-                            : 'border border-teal-900/20 bg-white text-teal-900/65'
-                        }`}
-                      >
-                        {isCompleted ? <Check className="h-3.5 w-3.5" strokeWidth={2.5} /> : idx + 1}
-                      </span>
+              <button
+                type="button"
+                onClick={() => setRestoreModalOpen(true)}
+                title="ดูและกู้คืนข้อมูลใบสมัครที่ลบไว้"
+                className="btn-lift inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-amber-700/20 bg-amber-50/90 px-2.5 py-1.5 text-xs font-semibold text-amber-900 hover:bg-amber-100 cursor-pointer"
+              >
+                <ArchiveRestore className="h-3.5 w-3.5 text-amber-700" />
+                <span>กู้คืน</span>
+                {deletedBackups.length > 0 && (
+                  <span className="inline-flex min-w-[18px] items-center justify-center rounded-md bg-amber-700 px-1 py-0.5 text-[10px] font-bold text-white tabular-nums leading-none">
+                    {deletedBackups.length}
+                  </span>
+                )}
+              </button>
 
-                      <div className="min-w-0">
-                        <p
-                          className={`text-[11px] leading-snug sm:text-xs ${
-                            isCurrent
-                              ? 'font-bold text-teal-950'
-                              : isCompleted
-                              ? 'font-semibold text-teal-900'
-                              : 'font-medium text-teal-900/70'
-                          }`}
-                        >
-                          {stepLabel}
-                        </p>
-                        <p className="mt-0.5 font-mono text-[10px] font-semibold text-teal-800/80 tabular-nums">
-                          {count} ราย
-                        </p>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
+              <button
+                type="button"
+                onClick={() => void fetchApplications()}
+                className="btn-lift inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-teal-900/15 bg-white/80 px-4 py-2 text-sm font-medium text-teal-950 hover:bg-white cursor-pointer"
+              >
+                <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
+                <span>รีเฟรชรายการ</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={onLogout}
+                className="btn-lift inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-rose-200 bg-rose-50/90 px-4 py-2 text-sm font-medium text-rose-800 hover:bg-rose-100 cursor-pointer"
+              >
+                <LogOut className="h-4 w-4" />
+                <span>ออกจากระบบ</span>
+              </button>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5">
-            {localOnlyApplications.length > 0 && (
-              <button
-                type="button"
-                disabled={syncingLocal}
-                onClick={() => void handleSyncLocalToCloud()}
-                className="btn-lift inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-sky-700/25 bg-sky-50 px-4 py-2 text-sm font-semibold text-sky-950 hover:bg-sky-100 disabled:opacity-60 cursor-pointer"
-              >
-                {syncingLocal ? (
-                  <Loader2 className="h-4 w-4 animate-spin text-sky-800" />
-                ) : (
-                  <Cloud className="h-4 w-4 text-sky-800" />
-                )}
-                <span>
-                  {syncingLocal
-                    ? 'กำลังซิงค์ขึ้น Supabase...'
-                    : `ซิงค์ข้อมูลขึ้น Supabase (${localOnlyApplications.length} รายการ)`}
-                </span>
-              </button>
-            )}
+          {/* 4-Stage Recruitment Flow Progress (Full Width across all viewports) */}
+          <div className="w-full rounded-2xl border border-teal-900/10 bg-white/65 px-4 py-3.5 sm:px-6">
+            <div className="grid grid-cols-2 gap-3 md:grid-cols-4 md:gap-0">
+              {RECRUITMENT_FLOW_STEPS.map((stepLabel, idx) => {
+                const isCompleted = selectedStageIndex > idx;
+                const isCurrent = selectedStageIndex === idx;
+                const stepStyle = getApplicationStatusStyle(stepLabel);
+                const count = stageCounts[idx] ?? 0;
 
-            <button
-              type="button"
-              disabled={applications.length === 0 || exportingExcel}
-              onClick={() => void handleExportApplicantsExcel()}
-              title="ดาวน์โหลดรายชื่อและข้อมูลผู้สมัครทั้งหมดเป็นไฟล์ Excel"
-              className="btn-lift inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-emerald-700/25 bg-emerald-50/95 px-3 py-1.5 text-xs font-semibold text-emerald-900 hover:bg-emerald-100 disabled:opacity-50 cursor-pointer"
-            >
-              {exportingExcel ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin text-emerald-700" />
-              ) : (
-                <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-700" />
-              )}
-              <span>{exportingExcel ? 'กำลังสร้าง Excel...' : 'รายชื่อผู้สมัคร (Excel)'}</span>
-              <span className="inline-flex min-w-[18px] items-center justify-center rounded-md bg-emerald-700 px-1.5 py-0.2 text-[10px] font-bold text-white tabular-nums">
-                {applications.length}
-              </span>
-            </button>
+                return (
+                  <div
+                    key={stepLabel}
+                    className="relative flex items-start gap-2.5 md:flex-col md:items-center md:gap-1.5 md:px-2 md:text-center"
+                  >
+                    {/* Horizontal connector lines between steps on md+ */}
+                    {idx > 0 && (
+                      <span
+                        aria-hidden="true"
+                        className={`pointer-events-none absolute top-3.5 right-1/2 hidden h-0.5 w-1/2 md:block ${
+                          selectedStageIndex >= idx ? 'bg-teal-600' : 'bg-teal-900/15'
+                        }`}
+                      />
+                    )}
+                    {idx < RECRUITMENT_FLOW_STEPS.length - 1 && (
+                      <span
+                        aria-hidden="true"
+                        className={`pointer-events-none absolute top-3.5 left-1/2 hidden h-0.5 w-1/2 md:block ${
+                          selectedStageIndex > idx ? 'bg-teal-600' : 'bg-teal-900/15'
+                        }`}
+                      />
+                    )}
 
-            <button
-              type="button"
-              onClick={() => setRestoreModalOpen(true)}
-              title="ดูและกู้คืนข้อมูลใบสมัครที่ลบไว้"
-              className="btn-lift inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-amber-700/20 bg-amber-50/90 px-2.5 py-1.5 text-xs font-semibold text-amber-900 hover:bg-amber-100 cursor-pointer"
-            >
-              <ArchiveRestore className="h-3.5 w-3.5 text-amber-700" />
-              <span>กู้คืน</span>
-              {deletedBackups.length > 0 && (
-                <span className="inline-flex min-w-[18px] items-center justify-center rounded-md bg-amber-700 px-1 py-0.2 text-[10px] font-bold text-white tabular-nums">
-                  {deletedBackups.length}
-                </span>
-              )}
-            </button>
+                    {/* Step Node */}
+                    <span
+                      className={`relative z-10 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-bold tabular-nums transition-colors ${
+                        isCompleted
+                          ? 'bg-teal-700 text-white shadow-xs'
+                          : isCurrent
+                          ? `${stepStyle.dot} text-white ring-4 ring-teal-500/20 shadow-sm`
+                          : 'border border-teal-900/20 bg-white text-teal-900/65'
+                      }`}
+                    >
+                      {isCompleted ? <Check className="h-3.5 w-3.5" strokeWidth={2.5} /> : idx + 1}
+                    </span>
 
-            <button
-              type="button"
-              onClick={() => void fetchApplications()}
-              className="btn-lift inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-teal-900/15 bg-white/80 px-4 py-2 text-sm font-medium text-teal-950 hover:bg-white cursor-pointer"
-            >
-              <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
-              <span>รีเฟรชรายการ</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={onLogout}
-              className="btn-lift inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-rose-200 bg-rose-50/90 px-4 py-2 text-sm font-medium text-rose-800 hover:bg-rose-100 cursor-pointer"
-            >
-              <LogOut className="h-4 w-4" />
-              <span>ออกจากระบบ</span>
-            </button>
+                    <div className="min-w-0">
+                      <p
+                        className={`text-[11px] leading-snug sm:text-xs ${
+                          isCurrent
+                            ? 'font-bold text-teal-950'
+                            : isCompleted
+                            ? 'font-semibold text-teal-900'
+                            : 'font-medium text-teal-900/70'
+                        }`}
+                      >
+                        {stepLabel}
+                      </p>
+                      <p className="mt-0.5 font-mono text-[10px] font-semibold text-teal-800/80 tabular-nums">
+                        {count} ราย
+                      </p>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
           </div>
         </div>
 
